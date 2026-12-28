@@ -114,14 +114,17 @@ uv run python manage.py migrate
 ```
 
 `--dry-run` prints the installation plan and writes nothing to the project: the
-dependency closure in install order, the files each new module creates, files
-of already present modules that differ from the source (the installer keeps
-yours), manifest-declared env variables, middleware, throttle rates and job
-handlers, migration policy, follow-up commands and `CATALOG_MODE` /
-`INVENTORY_MODE` pins. It runs the same checks as the real installation and
-fails when that would refuse. Add `--json` for machine-readable output. The plan
-does not cover Python packages or settings that `config/settings/base.py` reads
-on its own (for example `REDIS_CACHE_*`, `CELERY_*`).
+dependency closure in install order; the files and routes each new module adds;
+for already present modules, the source files that differ from yours or are
+`missing` from it (the installer leaves those modules as they are);
+manifest-declared env variables, middleware, throttle rates and job handlers;
+migration policy, follow-up commands and `CATALOG_MODE` / `INVENTORY_MODE`
+pins. It runs the same checks as the real installation and fails when that would
+refuse. Add `--json` for machine-readable output. The plan does not cover Python
+packages, settings that `config/settings/base.py` reads on its own (for example
+`REDIS_CACHE_*`, `CELERY_*`), or optional routes of already present modules that
+the new ones switch on. A generated project shows a few source-only `core` tests
+as `missing`; that is expected.
 
 For example, `install_kit_module privacy --source ../primarykit --dry-run` in a
 project generated with `--apps tasks`:
@@ -138,6 +141,12 @@ Dependency closure, in install order:
   tasks: present (migrations: bundled)
   privacy: install (migrations: client)
 
+core: already present. The real command leaves it as it is (see scripts/module_upgrade.py in the kit).
+  missing: apps/core/tests/test_doctor.py
+  missing: apps/core/tests/test_module_scaffold.py
+  missing: apps/core/tests/test_module_upgrade.py
+  missing: apps/core/tests/test_project_generator.py
+
 audit: creates 13 files
   apps/audit/__init__.py
   apps/audit/admin.py
@@ -152,6 +161,7 @@ audit: creates 13 files
   apps/audit/tests/test_audit.py
   apps/audit/urls.py
   apps/audit/views.py
+  route api/v1/admin/audit/
 
 privacy: creates 8 files
   apps/privacy/__init__.py

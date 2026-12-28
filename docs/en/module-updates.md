@@ -17,13 +17,25 @@ neither command modifies the client.
 
 ## Upgrading to a named release
 
-`--to REF` (a tag such as `v0.1.0-alpha.1`, or a commit SHA) makes sure the
-source checkout is the release you mean. It is a guard, not a checkout: the
-tool never checks out, fetches or changes the source. It refuses, writing
-nothing and exiting with code 1, when `REF` is unknown, the source is not a
-Git checkout root, `HEAD` is a different commit, the tree has uncommitted or
-untracked changes, or a module file differs from the commit (for example an
-ignored file). It works with every mode above and below; `--json` output gains
+`--to REF` makes sure the source checkout is the release you mean. `REF` is
+resolved to a commit: a tag such as `v0.1.0-alpha.1`, a commit SHA, or any other
+Git ref such as a branch name or `HEAD`, which passes whenever it is the commit
+that is checked out. It is a guard, not a checkout: the tool never checks out,
+fetches or rewrites the source. It exits with code 1 and writes nothing when:
+
+- `REF` is unknown or starts with `-`, or the source is not a Git checkout root;
+- `HEAD` is a different commit (the message gives the
+  `git checkout --detach <sha>` command to run yourself);
+- `git status` reports a change or an untracked file;
+- anything under `apps/` differs from the commit: an extra, missing or edited
+  file of any kind, including migrations, tests and non-Python files, even when
+  Git hides it (ignored files, `assume-unchanged`, `skip-worktree`, sparse
+  checkout). Only `__pycache__` and `*.pyc` are skipped. Files rewritten by
+  end-of-line filters count as edited;
+- the source moves off that commit before an apply mode writes.
+
+In a partial clone the check does not download missing objects (Git 2.43.4 or
+newer). `--to` works with every mode above and below; `--json` output gains
 `requested_ref` and `resolved_commit`.
 
 An older release does not contain the newer tool itself, so keep two
