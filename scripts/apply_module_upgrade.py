@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -100,6 +101,7 @@ def apply_three_way_updates(
     accept_reviewed: tuple[str, ...] | frozenset[str] = (),
     merged_paths: tuple[str, ...] | frozenset[str] = (),
     keep_client_migrations: tuple[str, ...] | frozenset[str] = (),
+    recheck: Callable[[str | None], None] | None = None,
 ) -> dict:
     """Merge non-contract Python and record explicitly reviewed contract changes.
 
@@ -129,7 +131,7 @@ def apply_three_way_updates(
         raise ValueError("Create a dedicated client feature branch before applying")
     if _git(project, "status", "--porcelain"):
         raise ValueError("Client worktree has uncommitted changes")
-    if _git(source, "status", "--porcelain", "--", "apps"):
+    if _git(source, "--no-optional-locks", "status", "--porcelain", "--", "apps"):
         raise ValueError("Source modules are not an immutable checkout")
     revision = _git(source, "rev-parse", "--verify", "HEAD")
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
@@ -421,6 +423,8 @@ def apply_three_way_updates(
             json.dumps(metadata, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
+        if recheck:
+            recheck(revision)
         applied = []
         created = []
         try:
