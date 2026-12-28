@@ -30,9 +30,23 @@ Verified active users must be participants. Tenant dialogues require both partic
 
 Connect to `/ws/v1/chats/{dialogue_uuid}/?after=0`. After accept, within five seconds send an authentication frame with `{"type":"authenticate","access_token":"JWT_ACCESS"}`. Success responds with `{"type":"ready","after":0}` followed by sequenced message events; write messages through HTTP. On reconnect resume using `after`, deduplicating by dialogue and sequence.
 
+Every poll rechecks that the account is active, still a participant, and that the token's revoke claim still matches, so an open socket is closed on the next poll after a password change.
+
+Close codes: `4400` malformed request or frame; `4401` token rejected, expired or revoked by a password change (obtain a new access token); `4403` Origin not allowed, transport disabled, or access to the dialogue lost; `4404` unknown path; `4429` per-user socket limit exceeded; `4503` per-process socket limit exceeded (reconnect with backoff); `1011` server-side failure such as an unavailable database, which is not an authentication failure. For `1011` only the exception type is logged, never the token, message body or query parameters.
+
 ## Scaling and retention
 
 `CHAT_RETENTION_DAYS=30` is a server-side default. Expired messages are invisible and need a scheduled `python manage.py purge_expired_chat` for physical deletion. Stored file lifecycle is separate.
+
+Limits are environment settings and apply **per ASGI server process** (counters live in process memory; workers share no state):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `REALTIME_MAX_CONNECTIONS` | `200` | Concurrent sockets in the process, including ones not yet authenticated; excess sockets are closed with `4503`. |
+| `REALTIME_MAX_CONNECTIONS_PER_USER` | `5` | Concurrent sockets of one user in the process; excess sockets are closed with `4429`. |
+| `REALTIME_DB_THREADS` | `4` | Size of the thread pool used for database reads (minimum 1). |
+
+A limit `<= 0` rejects every connection (fail closed). With N workers a user can hold up to `N × REALTIME_MAX_CONNECTIONS_PER_USER` sockets and the deployment up to `N × REALTIME_MAX_CONNECTIONS`; enforce global limits at the edge or reverse proxy. All reads of a process go through `REALTIME_DB_THREADS` threads, each holding at most one PostgreSQL connection: that is the single-process ceiling. At the default 200 sockets this is about 100 polls/s over 4 threads; if one poll takes longer than roughly 40 ms, reads queue and events arrive late. Raise the socket limit only together with the thread count and the PostgreSQL connection budget (`workers × REALTIME_DB_THREADS`). Every read starts and ends with `close_old_connections()`, so after a PostgreSQL restart, pooler or idle timeout the connection is re-established without restarting the worker; with persistent connections (`CONN_MAX_AGE > 0`) also enable `CONN_HEALTH_CHECKS`.
 
 Current WebSockets poll PostgreSQL about every **two seconds per connection**. Budget DB queries, auth checks, connection count and WSS/Origin controls before enabling. For high-concurrency realtime, explicitly design a pub/sub transport while preserving PostgreSQL sequence/replay and authorization.
 
