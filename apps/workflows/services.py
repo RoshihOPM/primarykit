@@ -5,11 +5,11 @@ an appropriately scoped queryset. All callbacks run inside the transaction.
 Use Outbox for external effects, not network requests in audit_hook.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Model, QuerySet
 
 from .domain import (
     StaleTransition,
@@ -22,6 +22,14 @@ from .models import WorkflowTransitionHistory
 
 Authorizer = Callable[[Any, Any], bool]
 AuditHook = Callable[[TransitionEvent], None]
+
+
+def _parent_links(model: type[Model], prefix: str = "") -> Iterator[str]:
+    """Paths of the parent links to every concrete ancestor table of model."""
+    for parent, link in model._meta.concrete_model._meta.parents.items():
+        if link is not None:
+            yield prefix + link.name
+            yield from _parent_links(parent, f"{prefix}{link.name}__")
 
 
 def advance(
@@ -61,10 +69,13 @@ def advance(
         if not field.concrete or field.is_relation:
             raise ValueError("Workflow state and version fields must be concrete columns")
     # Lock only the aggregate row: joined tables stay unlocked and an outer join
-    # from select_related() over a nullable FK remains valid on PostgreSQL. The
+    # from select_related() over a nullable FK remains valid on PostgreSQL. Under
+    # multi-table inheritance the aggregate row spans the child table and every
+    # concrete parent table, so all of them are locked: "self" alone leaves the
+    # parent row holding the state/version columns unlocked. The
     # locking queryset resolves the write alias, which a router may route apart
     # from queryset.db (a read alias); every statement below uses that alias.
-    locked = queryset.select_for_update(of=("self",))
+    locked = queryset.select_for_update(of=("self", *_parent_links(queryset.model)))
     using = locked.db
     with transaction.atomic(using=using):
         aggregate = locked.get(pk=pk)
@@ -85,6 +96,11 @@ def advance(
             aggregate=aggregate,
             metadata=metadata,
         )
+        # For columns on the model's own table this is a compare-and-swap. Columns
+        # inherited from a concrete parent are updated by Django in two statements
+        # (select matching pks, then UPDATE parent ... WHERE pk IN (...)), so the
+        # UPDATE itself carries no state/version predicate; there the parent row
+        # lock taken above is what makes the check-then-write atomic.
         changed = (
             queryset.using(using)
             .filter(

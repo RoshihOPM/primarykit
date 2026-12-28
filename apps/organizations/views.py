@@ -141,8 +141,13 @@ class BranchDetailView(APIView):
     @transaction.atomic
     def patch(self, request, org_id, branch_id):
         org = locked_admin_policy(request, org_id).organization
+        # FOR NO KEY UPDATE: the branch key is not changed, so rows referencing the
+        # branch can still be inserted by other transactions.
         branch = get_object_or_404(
-            Branch.objects.select_for_update(), pk=branch_id, organization=org, is_active=True
+            Branch.objects.select_for_update(no_key=True),
+            pk=branch_id,
+            organization=org,
+            is_active=True,
         )
         serializer = BranchSerializer(branch, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)

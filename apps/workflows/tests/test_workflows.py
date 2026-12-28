@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError
 
 import pytest
 from django.db import close_old_connections, connection, connections, models, router, transaction
@@ -18,7 +18,7 @@ from apps.workflows.domain import (
     decide,
 )
 from apps.workflows.models import WorkflowStateMixin, WorkflowTransitionHistory
-from apps.workflows.services import advance
+from apps.workflows.services import _parent_links, advance
 
 
 @pytest.fixture
@@ -299,6 +299,141 @@ def test_postgresql_concurrent_double_transition(aggregate_model, definition):
     assert sum(r == "stale" for r in results) == 1
     assert sum(r != "stale" for r in results) == 1
     assert WorkflowTransitionHistory.objects.count() == 1
+
+
+@pytest.fixture
+def inherited_models():
+    """Three-level multi-table inheritance: the workflow columns live on the root table."""
+    with isolate_apps("apps.workflows"):
+
+        class TestRootAggregate(WorkflowStateMixin):
+            owner_key = models.CharField(max_length=64)
+            approvable = models.BooleanField(default=True)
+
+            class Meta:
+                app_label = "workflows"
+
+        class TestMiddleAggregate(TestRootAggregate):
+            note = models.CharField(max_length=64, default="")
+
+            class Meta:
+                app_label = "workflows"
+
+        class TestLeafAggregate(TestMiddleAggregate):
+            label = models.CharField(max_length=64, default="")
+
+            class Meta:
+                app_label = "workflows"
+
+        class TestLeafProxy(TestLeafAggregate):
+            class Meta:
+                app_label = "workflows"
+                proxy = True
+
+        created = (TestRootAggregate, TestMiddleAggregate, TestLeafAggregate)
+        with connection.schema_editor() as editor:
+            for model in created:
+                editor.create_model(model)
+        try:
+            yield TestLeafAggregate, TestLeafProxy
+        finally:
+            with connection.schema_editor() as editor:
+                for model in reversed(created):
+                    editor.delete_model(model)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parent_links_reach_every_concrete_ancestor_table(inherited_models, aggregate_model):
+    leaf, proxy = inherited_models
+    expected = {
+        "testmiddleaggregate_ptr",
+        "testmiddleaggregate_ptr__testrootaggregate_ptr",
+    }
+    for model in (leaf, proxy):
+        links = set(_parent_links(model))
+        assert expected <= links
+        # Every link resolves to a parent table; nothing else is named.
+        assert {
+            model._meta.get_field(link.split("__")[0]).remote_field.model._meta.db_table
+            for link in links
+        } <= {"workflows_testmiddleaggregate", "workflows_testrootaggregate"}
+    assert list(_parent_links(aggregate_model)) == []
+    if connection.vendor == "postgresql":
+        with transaction.atomic():
+            sql = str(leaf.objects.select_for_update(of=("self", *_parent_links(leaf))).query)
+        assert sql.endswith(
+            'FOR UPDATE OF "workflows_testleafaggregate", "workflows_testmiddleaggregate",'
+            ' "workflows_testrootaggregate"'
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_proxy", [False, True])
+def test_inherited_state_transition_and_stale_version(inherited_models, definition, use_proxy):
+    model = inherited_models[use_proxy]
+    obj = model.objects.create(owner_key="tenant1", workflow_state="draft")
+    _advance(definition, model, obj.pk, record_history=True)
+    obj.refresh_from_db()
+    assert (obj.workflow_state, obj.workflow_version) == ("approved", 1)
+    with pytest.raises(StaleTransition):
+        _advance(definition, model, obj.pk)
+    obj.refresh_from_db()
+    assert (obj.workflow_state, obj.workflow_version) == ("approved", 1)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("first, second", [("root", "leaf"), ("leaf", "root"), ("leaf", "leaf")])
+def test_postgresql_inherited_state_concurrent_double_transition(
+    inherited_models, definition, first, second
+):
+    """The state/version columns sit on a parent table: its row must be locked too.
+
+    Locking only the child row lets a transition through the child queryset run
+    next to one through the parent queryset; the parent UPDATE (pk IN (...)) then
+    carries no version predicate and both win.
+    """
+    if connection.vendor != "postgresql":
+        pytest.skip("Row-lock concurrency requires PostgreSQL")
+    leaf, _ = inherited_models
+    models_by_name = {"leaf": leaf, "root": leaf._meta.get_parent_list()[-1]}
+    assert models_by_name["root"].__name__ == "TestRootAggregate"
+    obj = leaf.objects.create(owner_key="tenant1", workflow_state="draft")
+    start, both_locked = Barrier(2), Barrier(2)
+
+    def authorize(actor, aggregate):
+        # Reached with the row lock held. Unfixed, both workers meet here; fixed,
+        # the second is still waiting for the lock and the barrier times out.
+        try:
+            both_locked.wait(timeout=2)
+        except BrokenBarrierError:
+            pass
+        return aggregate.owner_key == "tenant1"
+
+    def worker(model):
+        def run():
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                try:
+                    return _advance(
+                        definition, model, obj.pk, record_history=True, authorize=authorize
+                    )
+                except StaleTransition:
+                    return "stale"
+            finally:
+                connections.close_all()
+
+        return run
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(worker(models_by_name[name])) for name in (first, second)]
+        results = [f.result(timeout=20) for f in futures]
+    assert both_locked.broken
+    assert sum(r == "stale" for r in results) == 1
+    assert sum(r != "stale" for r in results) == 1
+    assert WorkflowTransitionHistory.objects.count() == 1
+    obj.refresh_from_db()
+    assert (obj.workflow_state, obj.workflow_version) == ("approved", 1)
 
 
 @pytest.fixture

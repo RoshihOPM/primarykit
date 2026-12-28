@@ -20,12 +20,16 @@ from .serializers import (
 )
 
 
-def lock_role(role_id):
+def lock_role(role_id, *, for_delete=False):
     """Row-lock one role; assignment, rename and delete all serialize on it.
 
     Lock order: User (assignment only), then Group rows in primary-key order.
+
+    Everything but a delete takes FOR NO KEY UPDATE. It conflicts with itself and
+    with the FOR UPDATE of a delete, so the serialization is unchanged, but it does
+    not block foreign-key checks (FOR KEY SHARE) made by unrelated transactions.
     """
-    role = Group.objects.select_for_update().filter(pk=role_id).first()
+    role = Group.objects.select_for_update(no_key=not for_delete).filter(pk=role_id).first()
     if role is None:
         raise NotFound()
     return role
@@ -88,7 +92,7 @@ class RoleViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         # Count assignments only after locking: an assignment commits either
         # before this lock (delete refused) or after it (assignment refused).
-        instance = lock_role(instance.pk)
+        instance = lock_role(instance.pk, for_delete=True)
         if not can_remove_role(assigned_user_count=instance.user_set.count()):
             raise ValidationError({"detail": _("Cannot delete a role assigned to users.")})
         role_id = instance.pk
@@ -127,13 +131,19 @@ class UserRolesView(APIView):
     @transaction.atomic
     def put(self, request, user_id):
         # Lock the user so concurrent role replacement requests are serialized.
-        user = get_object_or_404(User.objects.select_for_update(), pk=user_id)
+        # FOR NO KEY UPDATE on both locks: the audit row below references the
+        # actor's user row (FOR KEY SHARE), and with plain FOR UPDATE two admins
+        # assigning roles to each other, or one editing a role while another
+        # assigns it to them, deadlock.
+        user = get_object_or_404(User.objects.select_for_update(no_key=True), pk=user_id)
         serializer = UserRolesSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         requested = [role.pk for role in serializer.validated_data["role_ids"]]
         # Lock the roles too (after the user, in pk order) and re-check them: a
         # role deleted since validation must be refused, not silently dropped.
-        roles = list(Group.objects.select_for_update().filter(pk__in=requested).order_by("pk"))
+        roles = list(
+            Group.objects.select_for_update(no_key=True).filter(pk__in=requested).order_by("pk")
+        )
         if len(roles) != len(requested):
             raise ValidationError({"role_ids": [_("Unknown role ID.")]})
         before = sorted(user.groups.values_list("pk", flat=True))

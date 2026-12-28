@@ -171,6 +171,10 @@ async def _serve(receive, send, *, dialogue_id, after):
         or set(credentials) != {"type", "access_token"}
         or credentials["type"] != "authenticate"
         or not isinstance(credentials["access_token"], str)
+        # A JWT is ASCII. A lone surrogate ("\ud800") or any other non-ASCII token
+        # cannot be encoded for verification: refuse it as a failed login here,
+        # not as an unexpected error after a database round trip.
+        or not credentials["access_token"].isascii()
     ):
         return await _close(send, 4401)
     try:

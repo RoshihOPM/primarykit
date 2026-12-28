@@ -24,8 +24,14 @@ in base origin, no localhost/local/internal hostnames or IP literals. The client
 disables environment proxy handling, does **not follow redirects** and cannot
 be given an absolute request URL. Request paths are rejected with `ValueError`
 when they contain `.`/`..` segments in plain or percent-encoded form (`%2e%2e`,
-`%2f`), backslashes (`\` or `%5c`), raw spaces or control characters. Path and
-response are bounded. Retries use
+`%2f`), backslashes (`\` or `%5c`), raw spaces or control characters. The check
+is repeated on every decoding round, so double encoding (`%252e%252e`) is
+refused too, as is a path still changing after three rounds. A `;params` suffix
+is ignored when a segment is compared (`/a/..;/admin`, `/a/..;x=1/admin`),
+percent-encoded bytes must be valid UTF-8 (overlong `%c0%ae` is refused) and the
+path with its query must be ASCII: percent-encode non-ASCII characters yourself.
+Ordinary segments with parameters (`/items/a;v=1`), `%20` and query strings are
+accepted. Path and response are bounded. Retries use
 bounded exponential backoff on transport errors / 429 / 502 / 503 / 504, and
 are limited to GET/HEAD/OPTIONS unless an explicit idempotency key is supplied.
 POST/PUT/PATCH/DELETE without that key are never retried. Do not assume that
@@ -39,14 +45,21 @@ follow the retry rules above and finally surface as `ProviderTransportError`.
 Bodies of 4xx/5xx responses are read with the same size limit and returned as a
 `ProviderResponse`.
 
-`timeout` applies to every socket operation and is also the deadline for one
-attempt: the body is read in chunks and abandoned once `timeout` seconds have
-passed since the attempt started. This is not a hard wall-clock guarantee. The
-deadline is checked between socket reads, so an attempt can overrun by up to
-one more `timeout`; a provider that trickles the *response headers* is limited
-only per socket operation. Every retry gets a fresh deadline, and backoff
-sleeps (at most 1 s each) come on top. Run calls that need a strict budget in a
-worker with its own time limit.
+`timeout` applies to every socket operation and is also a **total budget for
+reading the body of one attempt**: the body is read in chunks and abandoned once
+`timeout` seconds have passed since the attempt started. Behaviour change: a
+slow but steady response that used to succeed because every single read stayed
+under `timeout` now fails with `ProviderTransportError` when the whole body
+takes longer than `timeout`; raise `timeout` (maximum 30 s) for such providers.
+
+This is not a hard wall-clock guarantee. The deadline covers **body reads
+only**. Connecting, the TLS handshake, the status line, the response headers
+and the chunk-size lines of a chunked body are read by the standard library and
+are bounded only per socket operation, so a provider that trickles those bytes
+one at a time is not cut off by the deadline. The deadline is also checked
+between socket reads, so an attempt can overrun by up to one more `timeout`.
+Every retry gets a fresh deadline, and backoff sleeps (at most 1 s each) come on
+top. Run calls that need a strict budget in a worker with its own time limit.
 
 Security notes: DNS rebinding and private-IP DNS resolution require **network
 egress restrictions and controlled provider DNS** at deployment; a hostname

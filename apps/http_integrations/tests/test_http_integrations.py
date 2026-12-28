@@ -68,6 +68,20 @@ def test_only_explicit_trusted_https_origins(origin):
         "/a%00b",
         "/a%0d%0ab",
         "/a\x7fb",
+        "/a/..;/admin",
+        "/a/..;x=1/admin",
+        "/a/.;x=1/admin",
+        "/a/%2e%2e;/b",
+        "/a/%2e%2e%3b/b",
+        "/%252e%252e/admin",
+        "/%25252e%25252e/admin",
+        "/a/%2525252e%2525252e/b",
+        "/a/%c0%ae%c0%ae/b",
+        "/a/%c0%af../b",
+        "/a/%ff/b",
+        "/a/\u2025/b",
+        "/caf\u00e9",
+        "/a?q=\u00e9",
     ],
 )
 def test_cannot_override_provider_origin_or_path(path):
@@ -120,7 +134,19 @@ def test_no_redirect_to_other_origins():
     )
 
 
-@pytest.mark.parametrize("path", ["/items/a.b", "/items/..hidden", "/v1/a%20b?q=x%2Fy&r=.."])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/items/a.b",
+        "/items/..hidden",
+        "/v1/a%20b?q=x%2Fy&r=..",
+        "/items/a;v=1/b",
+        "/items/...;x/b",
+        "/items/100%25",
+        "/items/%2520",
+        "/caf%C3%A9?q=%252e%252e&r=..;",
+    ],
+)
 def test_ordinary_paths_are_still_accepted(monkeypatch, path):
     seen = []
     monkeypatch.setattr(

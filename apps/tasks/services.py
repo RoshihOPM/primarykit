@@ -75,6 +75,16 @@ def enqueue(
             return existing
 
 
+def job_exists(*, namespace: str, code: str, idempotency_key: str) -> bool:
+    """Public selector: was a job with this identity ever enqueued and not pruned?
+
+    Other modules ask through this function instead of importing BackgroundJob.
+    """
+    return BackgroundJob.objects.filter(
+        namespace=namespace, code=code, idempotency_key=idempotency_key
+    ).exists()
+
+
 def claim_next(*, lease_seconds: int = 900, now=None) -> BackgroundJob | None:
     """Claim once using a PostgreSQL SKIP LOCKED row lease."""
     if type(lease_seconds) is not int or lease_seconds < 30:

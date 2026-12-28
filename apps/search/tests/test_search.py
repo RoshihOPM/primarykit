@@ -1,5 +1,6 @@
 import pytest
 from django.db import NotSupportedError, connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.search.services import search_queryset
 from apps.users.models import User
@@ -108,3 +109,23 @@ def _search_rows(text):
 )
 def test_only_real_full_text_matches_are_returned(text, expected):
     assert sorted(_search_rows(text)) == sorted(expected)
+
+
+@pytest.mark.django_db
+def test_search_vector_is_not_selected_for_every_row():
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL-only integration")
+    User.objects.create_user(
+        email="owner@example.test", password="test-password", first_name="needle"
+    )
+    with CaptureQueriesContext(connection) as queries:
+        found = list(_search(User.objects.all()))
+    assert len(found) == 1
+    assert not hasattr(found[0], "_primarykit_vector")
+    assert len(queries) == 1
+    sql = queries[0]["sql"]
+    select_list, rest = sql.split(" FROM ", 1)
+    # The vector filters (WHERE ... @@) and feeds ts_rank; it is never a column.
+    assert "_primarykit_vector" not in sql
+    assert select_list.count("to_tsvector") == select_list.count("ts_rank(to_tsvector") == 1
+    assert "@@" in rest and "ORDER BY" in rest

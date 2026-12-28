@@ -66,7 +66,8 @@ def search_queryset(
     # Match with @@; ts_rank is nonzero for non-matching rows and ignores negation,
     # so it may only order rows that already matched.
     return (
-        scoped.annotate(_primarykit_vector=vector)
+        # alias(): the tsvector is needed to filter, not in every returned row.
+        scoped.alias(_primarykit_vector=vector)
         .filter(_primarykit_vector=query)
         .annotate(_primarykit_rank=SearchRank(vector, query))
         .order_by("-_primarykit_rank", "pk")[:limit]

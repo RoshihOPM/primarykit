@@ -43,8 +43,13 @@ def lock_serializer_user(serializer):
     """Swap the request-time (stale) user for the row locked in this transaction.
 
     Same first lock as login/refresh/logout/password change: the User row.
+
+    FOR NO KEY UPDATE: writers of the row still exclude each other, but the lock
+    does not block the FOR KEY SHARE a foreign-key check takes. A plain FOR UPDATE
+    deadlocks two administrators editing each other, because each then inserts an
+    audit row that references its own (locked by the other) user row as the actor.
     """
-    user = User.objects.select_for_update().filter(pk=serializer.instance.pk).first()
+    user = User.objects.select_for_update(no_key=True).filter(pk=serializer.instance.pk).first()
     if user is None:
         raise NotFound()
     serializer.instance = user

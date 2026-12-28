@@ -19,8 +19,35 @@ _READ_CHUNK = 65536
 _clock = time.monotonic
 
 
+_MAX_DECODE_ROUNDS = 3
+
+
 def _unsafe_path_chars(value):
     return any(c < " " or c in "\\\x7f" for c in value)
+
+
+def _path_stays_inside(path):
+    """False when any decoding a provider or proxy may apply yields a dot segment.
+
+    Providers and proxies decode %2e%2e, %2f and %5c before routing, some decode
+    twice (%252e), and Java-style servers drop ";params" from a segment before
+    resolving it ("/a/..;/admin"). Every decoding round is checked; a path that
+    is still changing after the bound, or that is not valid UTF-8 once decoded
+    (overlong %c0%ae), is refused.
+    """
+    for _ in range(_MAX_DECODE_ROUNDS + 1):
+        if _unsafe_path_chars(path) or any(
+            segment.split(";", 1)[0] in {".", ".."} for segment in path.split("/")
+        ):
+            return False
+        try:
+            decoded = urllib.parse.unquote(path, errors="strict")
+        except UnicodeDecodeError:
+            return False
+        if decoded == path:
+            return True
+        path = decoded
+    return False
 
 
 class ProviderTransportError(RuntimeError):
@@ -119,14 +146,12 @@ class ProviderClient:
         if " " in path or _unsafe_path_chars(path):
             raise ValueError("Path cannot contain backslashes, spaces or control characters")
         parsed = urllib.parse.urlsplit(path)
-        # Providers and proxies decode %2e%2e, %2f and %5c before routing.
-        decoded = urllib.parse.unquote(parsed.path)
         if (
-            parsed.scheme
+            not path.isascii()
+            or parsed.scheme
             or parsed.netloc
             or parsed.fragment
-            or _unsafe_path_chars(decoded)
-            or any(segment in {".", ".."} for segment in decoded.split("/"))
+            or not _path_stays_inside(parsed.path)
         ):
             raise ValueError("Path cannot escape the configured HTTPS origin")
         if payload is not None and method in _SAFE_METHODS:

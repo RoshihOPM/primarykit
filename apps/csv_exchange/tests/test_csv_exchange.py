@@ -1,12 +1,16 @@
 import csv
 import decimal
 import io
+import random
+import re
+import time
 import traceback
 
 import pytest
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from apps.csv_exchange import services
 from apps.csv_exchange.services import CsvValidationError, export_csv, validate_csv
 
 
@@ -171,3 +175,32 @@ def test_row_validator_errors_are_wrapped_without_chaining_cell_values(make_erro
 def test_row_validator_programming_errors_are_not_masked():
     with pytest.raises(AttributeError):
         validate_csv(b"name\nx\n", columns=("name",), validate_row=lambda row: row.missing)
+
+
+# Copy of the lookahead implementation the run-based one replaced: quadratic on a
+# long whitespace run, kept here only as the reference for output equivalence.
+_OLD_EMBEDDED_FORMULA = re.compile(f"([;\t\r\n])(?=[{services._SKIPPED}]*[{services._FORMULA}])")
+
+
+def test_embedded_formula_neutralization_matches_the_reference_regex():
+    alphabet = (
+        ";;\t\r\n  \x00\x0b\x1f\x7f\ufeff\u200b\u2060\u00a0=+-@\uff1d\uff0b\uff0d\uff20a1,\"'"
+    )
+    rng = random.Random(20261228)
+    cases = ["", ";", "=", ";=", ";;\n=", "a  =1", "\n\n\n-", "a;\n \t+", ";\n;x\n=", "\r\n@"]
+    cases += ["".join(rng.choices(alphabet, k=rng.randint(0, 24))) for _ in range(40000)]
+    for text in cases:
+        assert services._neutralize_embedded(text) == _OLD_EMBEDDED_FORMULA.subn(r"\1'", text), (
+            repr(text)
+        )
+
+
+@pytest.mark.parametrize("tail", ["", "=1", "x"])
+@pytest.mark.parametrize("unit", ["\n", "\t", " ;", "\r\n"])
+def test_export_of_a_huge_separator_run_is_linear(unit, tail):
+    cell = "a" + unit * 200_000 + tail
+    started = time.perf_counter()
+    line = "".join(export_csv([{"a": cell}], columns=("a",), max_rows=1))
+    assert time.perf_counter() - started < 2
+    assert len(line) >= len(cell)
+    assert ("'=1" in line) is (tail == "=1")

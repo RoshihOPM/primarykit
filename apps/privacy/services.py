@@ -16,8 +16,7 @@ from apps.privacy.domain import (
     validate_reference,
 )
 from apps.privacy.models import PrivacyRequest, PrivacySubject
-from apps.tasks.models import BackgroundJob
-from apps.tasks.services import enqueue
+from apps.tasks.services import enqueue, job_exists
 
 JOB_CODE = "privacy.execute"
 JOB_NAMESPACE = "privacy"
@@ -101,9 +100,7 @@ def _created_for_automation(request):
     a request created under a hold, or one whose job row was pruned has no such
     proof and stays manual (fail safe).
     """
-    return BackgroundJob.objects.filter(
-        namespace=JOB_NAMESPACE, code=JOB_CODE, idempotency_key=f"{request.pk}:0"
-    ).exists()
+    return job_exists(namespace=JOB_NAMESPACE, code=JOB_CODE, idempotency_key=f"{request.pk}:0")
 
 
 def preview(*, scope, kind, subject_id, policy_code, action, actor):

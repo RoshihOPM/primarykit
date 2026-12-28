@@ -20,8 +20,13 @@ _MAX_CELL_CHARS = 32768
 _FORMULA = "=+\\-@\uff1d\uff0b\uff0d\uff20"
 _SKIPPED = "\\s\x00-\x1f\x7f\ufeff\u200b-\u200d\u2060"
 _LEADING_FORMULA = re.compile(f"[{_SKIPPED}]*[{_FORMULA}]")
-# A ';'-locale spreadsheet, or a paste, starts a new cell after these characters.
-_EMBEDDED_FORMULA = re.compile(f"([;\t\r\n])(?=[{_SKIPPED}]*[{_FORMULA}])")
+# A ';'-locale spreadsheet, or a paste, starts a new cell after ';', tab or a line
+# break. Each run of separators and skipped characters is matched exactly once and
+# the character after it is captured; a lookahead from every separator would rescan
+# the rest of the run and make one cell of N line breaks quadratic.
+_SEPARATOR_RUN = re.compile(f"[;{_SKIPPED}]+(?=(.?))", re.DOTALL)
+_IS_FORMULA = re.compile(f"[{_FORMULA}]")
+_SEPARATOR = re.compile("([;\t\r\n])")
 # Row validators legitimately signal bad cells with these (Decimal, int, dict/list
 # lookups, Django/DRF validators). Anything else is a programming error.
 _ROW_ERRORS = (
@@ -49,6 +54,26 @@ def _columns(columns: tuple[str, ...]) -> None:
         raise CsvValidationError("Provide 1-64 unique named columns")
 
 
+def _neutralize_embedded(text: str) -> tuple[str, int]:
+    """Put an apostrophe after every separator that only skipped characters
+    separate from a formula trigger; return the text and the number inserted."""
+    count = 0
+
+    def mark(match: re.Match[str]) -> str:
+        nonlocal count
+        run = match[0]
+        if not _IS_FORMULA.match(match[1]):
+            return run
+        # Only skipped characters may sit between a separator and the trigger, so
+        # nothing before the last ';' of the run qualifies.
+        start = max(run.rfind(";"), 0)
+        marked, inserted = _SEPARATOR.subn(r"\1'", run[start:])
+        count += inserted
+        return run[:start] + marked
+
+    return _SEPARATOR_RUN.sub(mark, text), count
+
+
 def _cell(value: object) -> str:
     text = "" if value is None else str(value)
     # Excel can treat leading spaces and control characters as formula prefixes.
@@ -56,7 +81,7 @@ def _cell(value: object) -> str:
     # will also be serialized as explicit text.
     # A formula after an embedded ';', tab or line break is neutralized in place:
     # quoting alone does not stop a ';'-locale import from splitting the cell.
-    safe, embedded = _EMBEDDED_FORMULA.subn(r"\1'", text)
+    safe, embedded = _neutralize_embedded(text)
     if _LEADING_FORMULA.match(text) or text.startswith(("\t", "\r", "\n")):
         safe = "'" + safe
     # Same minimal quoting as csv.writer, plus forced quotes around neutralized cells.

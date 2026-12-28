@@ -363,3 +363,45 @@ def test_ws_open_socket_is_closed_after_password_change():
         return results
 
     assert asyncio.run(scenario()) == ["ready", "ready", 4401]
+
+
+@override_settings(REALTIME_ENABLED=True)
+@pytest.mark.parametrize(
+    "raw_token",
+    [
+        '"\\ud800"',
+        '"\\udfff.\\ud800.x"',
+        '"t\u00f6ken"',
+        '"\u0442\u043e\u043a\u0435\u043d"',
+        "17",
+        "null",
+        '["a"]',
+    ],
+)
+def test_ws_non_ascii_or_non_string_token_is_an_auth_failure_not_an_error(
+    monkeypatch, caplog, raw_token
+):
+    if not django_apps.is_installed("apps.chat"):
+        pytest.skip("Chat module is not installed.")
+    reached_database = []
+    original = asgi._authenticate_access_token
+
+    def tracked(**kwargs):
+        reached_database.append(kwargs)
+        return original(**kwargs)
+
+    monkeypatch.setattr(asgi, "_authenticate_access_token", tracked)
+    path = "/ws/v1/chats/00000000-0000-0000-0000-000000000001/"
+    frames = [
+        {"type": "websocket.connect"},
+        {
+            "type": "websocket.receive",
+            "text": f'{{"type": "authenticate", "access_token": {raw_token}}}',
+        },
+    ]
+    with caplog.at_level(logging.ERROR, logger="apps.realtime.asgi"):
+        result = asyncio.run(connection(path, frames))
+    assert result[-1]["code"] == 4401
+    assert all(item["type"] != "websocket.send" for item in result)
+    assert not caplog.records
+    assert not reached_database

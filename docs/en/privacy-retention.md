@@ -14,6 +14,16 @@ Dry-run never changes DB state. `request_retention` stores a pending request. Le
 
 A subject has **one** legal hold slot with one reason code (`legal`, `regulatory` or `dispute`). Repeating `set_legal_hold` with the same reason is idempotent; a different reason while a hold is active is rejected with `ValueError` and changes nothing, because one release would otherwise drop two independent holds. `release_legal_hold(..., reason=...)` requires the reason and releases only the matching hold; a mismatch fails closed. `privacy.hold.released` records the released reason. Several simultaneous independent holds per subject would need a client-owned schema change (a table of hold records); the module does not provide it.
 
+A hold reason cannot be replaced in one command. To change it, release and re-place the hold **inside one `transaction.atomic()` block**:
+
+```python
+with transaction.atomic():
+    release_legal_hold(scope=scope, kind=kind, subject_id=subject_id, reason="legal", actor=admin)
+    set_legal_hold(scope=scope, kind=kind, subject_id=subject_id, reason="dispute", actor=admin)
+```
+
+Two separate calls leave a window without a hold: with automation on and the grace period over, the release queues the job and a worker can erase or anonymize between the two calls. Inside one transaction the `PrivacySubject` row lock is held until commit; the worker waits for it and then sees the new hold and the new `revision`, so the stale job does not run.
+
 ## Enabling background execution
 
 `PRIVACY_AUTO_EXECUTION_ENABLED=False` is the default. Only a real `bool` is accepted: the string `"False"`, `1`, `None` or any other value raises `ImproperlyConfigured` instead of being read by truthiness, so convert an environment variable explicitly in client settings. After a legal/security review and tested client handler, explicitly enable it for **new** requests and run the `run_background_jobs` worker. Turning it on does not retroactively process old pending manual requests. Turning it off causes previously queued auto jobs to refuse execution and may lead to retries/failed tasks.

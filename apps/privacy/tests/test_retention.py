@@ -6,7 +6,7 @@ from threading import Barrier, Thread
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
-from django.db import close_old_connections, connection, connections
+from django.db import close_old_connections, connection, connections, transaction
 from django.utils import timezone
 
 from apps.audit.models import AuditEvent
@@ -413,6 +413,27 @@ def test_second_hold_cannot_replace_or_be_released_as_the_first(administrator, s
     assert event.changes == {"reason": "legal"}
     assert not _release(administrator, subject, "legal").legal_hold  # idempotent replay
     assert AuditEvent.objects.filter(action="privacy.hold.released").count() == 1
+
+
+@pytest.mark.django_db
+def test_hold_reason_replaced_in_one_transaction_never_runs_the_released_job(
+    administrator, subject, settings
+):
+    """The documented way to change a hold reason: release + re-place atomically."""
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = True
+    request = make_request(administrator, subject)  # grace is 0: runnable at once
+    _hold(administrator, subject, "legal")
+    with transaction.atomic():
+        _release(administrator, subject, "legal")
+        _hold(administrator, subject, "dispute")
+    held = PrivacySubject.objects.get(reference=subject.pk)
+    assert (held.legal_hold, held.hold_reason) == (True, "dispute")
+    while run_next():  # every queued generation is stale
+        pass
+    request.refresh_from_db()
+    subject.refresh_from_db()
+    assert request.status == PrivacyRequest.Status.HELD
+    assert subject.first_name == "Confidential"
 
 
 @pytest.mark.django_db
