@@ -3,6 +3,7 @@
 All notable PrimaryKit source changes are described here. Generated clients have independent release histories. See [maintainer playbook](docs/maintainer-playbook.md).
 
 ## [Unreleased]
+
 ## [0.1.0-alpha.1] — 2026-12-28
 
 First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). Not production-certified; #88 and #89 remain open and are known limitations of this prerelease.
