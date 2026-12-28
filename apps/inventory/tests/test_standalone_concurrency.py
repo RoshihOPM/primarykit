@@ -347,9 +347,9 @@ def test_release_and_consume_close_one_reservation_exactly_once():
 
 
 def test_opposing_transfers_do_not_deadlock_and_conserve_stock():
-    stock = _stock("race-transfer@standalone.test", on_hand=5)
+    stock = _stock("race-transfer@standalone.test", on_hand=6)
     owner, item, main, spare = stock["owner"], stock["item"], stock["warehouse"], stock["spare"]
-    other = StockBalance.objects.create(owner=owner, warehouse=spare, item=item, on_hand=5)
+    other = StockBalance.objects.create(owner=owner, warehouse=spare, item=item, on_hand=6)
 
     def transfer(number, source, destination):
         return (
@@ -364,6 +364,9 @@ def test_opposing_transfers_do_not_deadlock_and_conserve_stock():
             },
         )
 
+    # Three transfers of 2 leave each warehouse, so 6 on hand makes every arrival
+    # order valid; with less, three same-direction transfers running first is a
+    # legitimate rejection rather than a defect.
     outcomes = _race(
         *(
             transfer(number, *((main, spare) if number % 2 else (spare, main)))
@@ -374,10 +377,10 @@ def test_opposing_transfers_do_not_deadlock_and_conserve_stock():
     assert _statuses(outcomes) == [OK] * 6
     stock["balance"].refresh_from_db()
     other.refresh_from_db()
-    assert (stock["balance"].on_hand, other.on_hand) == (5, 5)
+    assert (stock["balance"].on_hand, other.on_hand) == (6, 6)
     assert StockMovement.objects.count() == 12
     assert StockMovement.objects.aggregate(total=Sum("on_hand_delta"))["total"] == 0
-    opening = {stock["balance"].pk: (5, 0), other.pk: (5, 0)}
+    opening = {stock["balance"].pk: (6, 0), other.pk: (6, 0)}
     _assert_ledger_consistent(opening=opening, operations=6)
 
 
