@@ -19,7 +19,7 @@
 
 ## Быстрый старт
 
-Нужны Python 3.13, `uv`, Git и PostgreSQL (для Docker-сценария также Docker Compose).
+Нужны Python 3.15 (подходят также 3.13 и 3.14), `uv`, Git и PostgreSQL (для Docker-сценария также Docker Compose).
 
 ```bash
 git clone https://github.com/RoshihOPM/primarykit.git
@@ -190,7 +190,7 @@ uv run pytest
 
 CI дополнительно проверяет генератор и разные составы модулей, Docker, PostgreSQL и SeaweedFS, измеряет coverage денежной логики с начальным порогом 75% и проверяет зафиксированные production-зависимости на известные уязвимости. Необязательные зависимости сервисов проверяются отдельно.
 
-Python 3.13 · Django 6.1 · DRF · PostgreSQL 17 · uv · Docker Compose · pytest · Ruff.
+Python 3.15 · Django 6.1 · DRF · PostgreSQL 17 · uv · Docker Compose · pytest · Ruff.
 
 ## Разработка с AI-агентами
 

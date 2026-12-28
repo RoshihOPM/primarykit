@@ -5,7 +5,7 @@
 
 ## Что понадобится
 
-Python 3.13, Git, [uv](https://docs.astral.sh/uv/), Docker + Docker Compose (рекомендуется) или установленный PostgreSQL 17. Проект написан на Django 6.1 и DRF. Для локального интерфейса API достаточно браузера, Swagger включён в debug-настройках.
+Python 3.15 (подходят также 3.13 и 3.14), Git, [uv](https://docs.astral.sh/uv/), Docker + Docker Compose (рекомендуется) или установленный PostgreSQL 17. Проект написан на Django 6.1 и DRF. Для локального интерфейса API достаточно браузера, Swagger включён в debug-настройках.
 
 ## Вариант A: создать независимый проект из модулей
 

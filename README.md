@@ -20,7 +20,7 @@
 
 ## Quick start
 
-Requires Python 3.13, [uv](https://docs.astral.sh/uv/), Git, PostgreSQL 17 and Docker Compose for the shown local database setup.
+Requires Python 3.15 (3.13 and 3.14 also work), [uv](https://docs.astral.sh/uv/), Git, PostgreSQL 17 and Docker Compose for the shown local database setup.
 
 ```bash
 git clone https://github.com/RoshihOPM/primarykit.git
@@ -137,7 +137,7 @@ uv run pytest
 
 CI additionally exercises detached generated clients, PostgreSQL, Docker and optional services. It enforces an initial 75% source-only aggregate coverage floor for Orders/Sales/Payments and audits locked production dependencies; optional infrastructure dependencies need separate review. See [agent development rules](AGENTS.md), [project roadmap](docs/module-roadmap.md) and [contributing](CONTRIBUTING.md).
 
-**Stack:** Python 3.13 · Django 6.1 · DRF · PostgreSQL 17 · uv · Docker Compose · pytest · Ruff.
+**Stack:** Python 3.15 · Django 6.1 · DRF · PostgreSQL 17 · uv · Docker Compose · pytest · Ruff.
 
 ## AI-agent workflow
 

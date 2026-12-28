@@ -23,7 +23,7 @@ For complex modules or changed public contracts, propose boundaries, dependencie
 
 ### Local verification
 
-Requires Python 3.13, uv and the documented database setup.
+Requires Python 3.15 (3.13 and 3.14 also work), uv and the documented database setup.
 
 ```bash
 uv sync --locked --all-groups

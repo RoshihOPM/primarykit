@@ -6,7 +6,7 @@ PrimaryKit **copies source code** into a new self-contained Django/DRF backend. 
 
 ## Prerequisites
 
-- Python **3.13**, Git, [uv](https://docs.astral.sh/uv/).
+- Python **3.15** (3.13 and 3.14 also work), Git, [uv](https://docs.astral.sh/uv/).
 - PostgreSQL **17**; Docker Compose is convenient for the local example.
 - A separate target directory that does not exist yet.
 

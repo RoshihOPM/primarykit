@@ -5,6 +5,7 @@ All notable PrimaryKit source changes are described here. Generated clients have
 ## [Unreleased]
 
 ### Changed
+- Python 3.15 is the default: CI, the Docker image, `.python-version` and the generated client CI template use it. `requires-python` is now `>=3.13,<3.16`; 3.13 keeps a CI job of its own. Existing generated clients are not changed.
 - `v0.1.0-alpha.1` is published as a GitHub pre-release; its commit is now an upgrade baseline in `scripts/release_baselines.json` and in the `release-upgrades` CI matrix.
 
 ## [0.1.0-alpha.1] — 2026-12-28
@@ -52,6 +53,7 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 
 ## [Не выпущено]
 
+- Python 3.15 используется по умолчанию: CI, Docker-образ, `.python-version` и шаблон CI для клиентов. `requires-python` теперь `>=3.13,<3.16`; для 3.13 в CI осталось отдельное задание. Уже сгенерированные клиенты не меняются.
 - `v0.1.0-alpha.1` опубликован как пре-релиз на GitHub; его коммит добавлен в базовые версии (`scripts/release_baselines.json`) и в матрицу CI `release-upgrades`.
 
 ## [0.1.0-alpha.1] — 28.12.2026
