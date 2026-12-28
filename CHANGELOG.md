@@ -4,6 +4,13 @@ All notable PrimaryKit source changes are described here. Generated clients have
 
 ## [Unreleased]
 
+### Added
+- `scripts/module_upgrade.py --to REF`: refuses unless the source checkout is exactly that release — same commit and every file under `apps/` identical to it, including migrations and files hidden from `git status`. It never checks out, fetches or modifies the source. JSON output gains `requested_ref` and `resolved_commit`.
+- `install_kit_module --dry-run` is now a full read-only plan (also `--json`): dependency closure in install order, files to be created, files that differ from or are missing in modules already present, declared settings, routes, migration policy and the follow-up command. The project is left byte-identical.
+
+### Fixed
+- `scripts/module_upgrade.py --apply-three-way` (and `--accept-reviewed`) crashed with `ModuleNotFoundError` when run from the command line as documented.
+
 ### Changed
 - Python 3.15 is the default: CI, the Docker image, `.python-version` and the generated client CI template use it. `requires-python` is now `>=3.13,<3.16`; 3.13 keeps a CI job of its own. Existing generated clients are not changed.
 - `v0.1.0-alpha.1` is published as a GitHub pre-release; its commit is now an upgrade baseline in `scripts/release_baselines.json` and in the `release-upgrades` CI matrix.
@@ -53,6 +60,9 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 
 ## [Не выпущено]
 
+- `scripts/module_upgrade.py --to REF`: отказ, если исходники кита не совпадают с указанным релизом — тот же коммит и все файлы в `apps/`, включая миграции и файлы, скрытые от `git status`. Исходники не переключаются, не скачиваются и не меняются. В JSON добавлены `requested_ref` и `resolved_commit`.
+- `install_kit_module --dry-run` теперь полноценный план без записи (также `--json`): зависимости в порядке установки, создаваемые файлы, расхождения и недостающие файлы в уже установленных модулях, настройки, маршруты, политика миграций и следующая команда.
+- Исправлено: `scripts/module_upgrade.py --apply-three-way` падал с `ModuleNotFoundError` при запуске из командной строки.
 - Python 3.15 используется по умолчанию: CI, Docker-образ, `.python-version` и шаблон CI для клиентов. `requires-python` теперь `>=3.13,<3.16`; для 3.13 в CI осталось отдельное задание. Уже сгенерированные клиенты не меняются.
 - `v0.1.0-alpha.1` опубликован как пре-релиз на GitHub; его коммит добавлен в базовые версии (`scripts/release_baselines.json`) и в матрицу CI `release-upgrades`.
 

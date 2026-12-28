@@ -15,6 +15,56 @@ The default report classifies source, local and shared changes. The three-way
 plan verifies historical source blobs when available and reports mergeability;
 neither command modifies the client.
 
+## Upgrading to a named release
+
+`--to REF` makes sure the source checkout is the release you mean. `REF` is
+resolved to a commit: a tag such as `v0.1.0-alpha.1`, a commit SHA, or any other
+Git ref such as a branch name or `HEAD`, which passes whenever it is the commit
+that is checked out. It is a guard, not a checkout: the tool never checks out,
+fetches or rewrites the source. It exits with code 1 and writes nothing when:
+
+- `REF` is unknown or starts with `-`, or the source is not a Git checkout root;
+- `HEAD` is a different commit (the message gives the
+  `git checkout --detach <sha>` command to run yourself);
+- `git status` reports a change or an untracked file;
+- anything under `apps/` differs from the commit: an extra, missing or edited
+  file of any kind, including migrations, tests and non-Python files, even when
+  Git hides it (ignored files, `assume-unchanged`, `skip-worktree`, sparse
+  checkout). Only `__pycache__` and `*.pyc` are skipped. Files rewritten by
+  end-of-line filters count as edited;
+- the source moves off that commit before an apply mode writes.
+
+In a partial clone the check itself does not download missing objects (Git 2.43.4
+or newer); the three-way modes may still download the baseline blobs they merge
+from. Replace refs (`git replace`) are ignored by the check. `--to` works with every mode above and below; `--json` output gains
+`requested_ref` and `resolved_commit`.
+
+An older release does not contain the newer tool itself, so keep two
+checkouts: run the script from your current one and point `--source` at a
+checkout of the release. Run from `../primarykit`:
+
+```bash
+git -C ../primarykit worktree add ../primarykit-alpha v0.1.0-alpha.1
+uv run python scripts/module_upgrade.py --source ../primarykit-alpha --project ../client-api \
+  --to v0.1.0-alpha.1
+```
+
+Real output for a client generated from commit `20e1844`:
+
+```text
+Source release: v0.1.0-alpha.1 (commit 76c556c593602bc984b3eb9565a3eef5fbdc4aa3)
+core/doctor.py: source_update (review)
+core/management/commands/install_kit_module.py: source_update (review)
+core/module_registry.py: source_update (review)
+tasks/services.py: source_update (CONTRACT)
+users/serializers.py: source_update (CONTRACT)
+users/throttles.py: source_update (review)
+users/views.py: source_update (CONTRACT)
+```
+
+Without `--to` the behaviour is unchanged: the source is whatever is checked
+out.
+
 ## Opt-in apply modes
 
 `--apply-safe` copies only non-contract Python updates that do not conflict

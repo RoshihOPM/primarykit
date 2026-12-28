@@ -3,6 +3,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -405,3 +406,22 @@ def test_three_way_refuses_manually_converged_nested_contract(tmp_path):
         apply_three_way_updates(source=source, project=client)
     assert origin.read_bytes() == prior_origin
     assert client_helper.read_bytes() == prior_helper
+
+
+def test_documented_script_invocation_can_apply_three_way(tmp_path):
+    """``python scripts/module_upgrade.py`` puts only scripts/ on sys.path."""
+    source, client = fixtures(tmp_path)
+    helper = source / "apps" / "audit" / "helper.py"
+    helper.write_text(helper.read_text().replace("# original 60", "# upstream 60"))
+    commit(source, "upstream")
+    script = Path(__file__).resolve().parents[1] / "module_upgrade.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "--source", str(source), "--project", str(client)]
+        + ["--apply-three-way"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "# upstream 60" in (client / "apps" / "audit" / "helper.py").read_text()

@@ -572,3 +572,256 @@ def test_install_without_origin_file_still_applies_copy_rules(tmp_path, monkeypa
     assert "makemigrations extra" in _install(source)
     assert not (target / "apps" / "extra" / "migrations").exists()
     assert not (target / "primarykit-origin.json").exists()
+
+
+def _tree(root) -> dict:
+    """Digest every entry of a project, so any write by a dry run is visible."""
+    return {
+        path.relative_to(root).as_posix(): (
+            hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "<dir>"
+        )
+        for path in sorted(root.rglob("*"))
+    }
+
+
+def _plan(source, module="extra", *, as_json=True):
+    out = StringIO()
+    install_kit_module.Command(stdout=out).handle(
+        module=module, source=source, dry_run=True, json=as_json
+    )
+    return json.loads(out.getvalue()) if as_json else out.getvalue()
+
+
+def _planned(plan) -> dict:
+    return {module["name"]: module for module in plan["modules"]}
+
+
+@pytest.mark.parametrize("module", ["privacy", "storage", "outbox", "observability", "chat"])
+def test_install_plan_matches_the_real_installation(tmp_path, monkeypatch, module):
+    target = _client(tmp_path, monkeypatch)
+    before = _tree(target)
+
+    plan = _plan(SOURCE_ROOT, module)
+    text = _plan(SOURCE_ROOT, module, as_json=False)
+    assert _tree(target) == before
+
+    message = _install(SOURCE_ROOT, module)
+    after = _tree(target)
+    created = {path for path, digest in after.items() if path not in before and digest != "<dir>"}
+    planned = {path for item in plan["modules"] for path in item["creates"]}
+    assert created == planned
+    assert all(path in text for path in planned)
+    assert [path for path in before if after[path] != before[path]] == plan["updates"]
+    assert text.startswith("Will install: " + ", ".join(plan["install_order"]) + "\n")
+    assert "Installed: " + ", ".join(plan["install_order"]) in message
+    assert [m["name"] for m in plan["modules"] if m["status"] == "install"] == plan["install_order"]
+    for command in plan["follow_up"]:
+        if "makemigrations" in command:
+            assert command.removeprefix("python manage.py ") + ";" in message
+
+
+def test_install_plan_lists_closure_policies_and_manifest_declarations(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    _kit_module(source, "users")
+    _kit_module(source, "base", manifest_extra=', migration_policy="bundled"', migrations=True)
+    _kit_module(
+        source,
+        "extra",
+        manifest_extra=(
+            ', requires=("users", "base"), migration_policy="client", '
+            'env_settings=(EnvSetting("EXTRA_LIMIT", "int", 3),), '
+            'middleware=("apps.extra.middleware.trace",), '
+            'throttle_rates=(("extra_read", "5/min"),), '
+            'job_handlers=(("extra.run", "apps.extra.jobs.run"),)'
+        ),
+        migrations=True,
+    )
+    before = _tree(target)
+
+    plan = _plan(source)
+    text = _plan(source, as_json=False)
+
+    assert _tree(target) == before
+    assert plan["install_order"] == ["base", "extra"]
+    modules = _planned(plan)
+    assert [(m["name"], m["status"]) for m in plan["modules"]] == [
+        ("users", "present"),
+        ("base", "install"),
+        ("extra", "install"),
+    ]
+    assert "apps/base/migrations/0001_initial.py" in modules["base"]["creates"]
+    assert not any("migrations" in path for path in modules["extra"]["creates"])
+    assert modules["extra"]["env_settings"] == [
+        {"name": "EXTRA_LIMIT", "kind": "int", "default": 3}
+    ]
+    assert modules["extra"]["middleware"] == ["apps.extra.middleware.trace"]
+    assert modules["extra"]["throttle_rates"] == {"extra_read": "5/min"}
+    assert modules["extra"]["job_handlers"] == {"extra.run": "apps.extra.jobs.run"}
+    assert plan["follow_up"] == [
+        "python manage.py makemigrations extra",
+        "python manage.py migrate",
+    ]
+    for expected in ("env EXTRA_LIMIT", "throttle rate extra_read", "job handler extra.run"):
+        assert expected in text
+
+
+@pytest.mark.parametrize(
+    ("policy", "follow_up"),
+    [("none", []), ("bundled", ["python manage.py migrate"])],
+)
+def test_install_plan_never_asks_for_makemigrations_without_client_schema(
+    tmp_path, monkeypatch, policy, follow_up
+):
+    _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    _kit_module(source, "extra", manifest_extra=f', migration_policy="{policy}"', migrations=True)
+    assert _plan(source)["follow_up"] == follow_up
+
+
+def test_install_plan_reports_differing_files_of_present_modules(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    helper = target / "apps" / "users" / "admin.py"
+    helper.write_text(helper.read_text() + "\n# client change\n")
+    before = _tree(target)
+
+    plan = _plan(SOURCE_ROOT, "audit")
+
+    assert _planned(plan)["users"]["differs"] == ["apps/users/admin.py"]
+    assert "apps/users/admin.py" in _plan(SOURCE_ROOT, "audit", as_json=False)
+    assert _tree(target) == before
+    _install(SOURCE_ROOT, "audit")
+    assert _tree(target)["apps/users/admin.py"] == before["apps/users/admin.py"]
+
+
+def test_install_plan_for_present_module_and_client_owned_folder(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    (target / "apps" / "extra").mkdir()
+    source = tmp_path / "kit"
+    _kit_module(source, "extra")
+
+    plan = _plan(source)
+
+    assert plan["install_order"] == [] and plan["follow_up"] == [] and plan["updates"] == []
+    assert "without manifest.py" in plan["warnings"][0]
+    assert "already present" in _plan(source, as_json=False)
+
+
+@pytest.mark.parametrize("problem", ["corrupt_origin", "stale_pin", "path_is_a_file"])
+def test_install_plan_raises_what_would_refuse_the_installation(tmp_path, monkeypatch, problem):
+    target = _client(tmp_path, monkeypatch)
+    origin = target / "primarykit-origin.json"
+    if problem == "corrupt_origin":
+        origin.write_text("{bad json", encoding="utf-8")
+    elif problem == "stale_pin":
+        metadata = _origin(target)
+        metadata["module_migration_policies"]["extra"] = "client"
+        origin.write_text(json.dumps(metadata), encoding="utf-8")
+    else:
+        (target / "apps" / "extra").write_text("not a module\n")
+    source = tmp_path / "kit"
+    _kit_module(source, "extra")
+    before = _tree(target)
+
+    with pytest.raises(CommandError, match="would fail"):
+        _plan(source)
+    with pytest.raises(CommandError):
+        _install(source)
+    assert _tree(target) == before
+
+
+@pytest.mark.parametrize(
+    ("mode", "warned"),
+    [("standalone", False), ("tenant", True)],
+)
+def test_install_plan_shows_schema_mode_pin(tmp_path, monkeypatch, mode, warned):
+    target = _client(tmp_path, monkeypatch)
+    settings_file = target / "config" / "settings" / "base.py"
+    settings_file.write_text(
+        settings_file.read_text().replace(
+            'INVENTORY_MODE = "standalone"', f'INVENTORY_MODE = "{mode}"'
+        )
+    )
+
+    plan = _plan(SOURCE_ROOT, "inventory")
+
+    assert plan["schema_modes"] == {"INVENTORY_MODE": mode}
+    assert any("Django will not start" in item for item in plan["warnings"]) is warned
+
+
+def test_install_kit_module_json_requires_dry_run(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    before = _tree(target)
+    with pytest.raises(CommandError, match="--dry-run"):
+        install_kit_module.Command().handle(
+            module="audit", source=SOURCE_ROOT, dry_run=False, json=True
+        )
+    assert _tree(target) == before
+
+
+def test_install_plan_lists_files_a_present_module_lacks(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    (target / "apps" / "users" / "admin.py").unlink()
+    before = _tree(target)
+
+    plan = _plan(SOURCE_ROOT, "audit")
+
+    assert "apps/users/admin.py" in _planned(plan)["users"]["missing"]
+    assert "apps/users/admin.py" not in _planned(plan)["users"]["differs"]
+    assert "  missing: apps/users/admin.py" in _plan(SOURCE_ROOT, "audit", as_json=False)
+    assert _tree(target) == before
+    _install(SOURCE_ROOT, "audit")
+    assert not (target / "apps" / "users" / "admin.py").exists()
+
+
+def test_install_plan_lists_routes_and_whether_they_are_registered(tmp_path, monkeypatch):
+    _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    _kit_module(
+        source,
+        "extra",
+        manifest_extra=(
+            ', routes=(Route("api/v1/extra/"), '
+            'Route("api/v1/orgs/extra/", requires=("organizations",)))'
+        ),
+    )
+
+    routes = _planned(_plan(source))["extra"]["routes"]
+
+    assert [(route["prefix"], route["active"]) for route in routes] == [
+        ("api/v1/extra/", True),
+        ("api/v1/orgs/extra/", False),
+    ]
+    text = _plan(source, as_json=False)
+    assert "  route api/v1/extra/\n" in text
+    assert "api/v1/orgs/extra/ (not registered in this project)" in text
+
+
+def test_install_plan_warns_when_routes_are_not_a_literal(tmp_path, monkeypatch):
+    _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    folder = _kit_module(source, "extra")
+    (folder / "manifest.py").write_text(
+        "from apps.core.module_registry import Module, Route\n"
+        'ROUTES = (Route("api/v1/extra/"),)\n'
+        'MODULE = Module(name="extra", routes=ROUTES)\n'
+    )
+
+    plan = _plan(source)
+
+    assert _planned(plan)["extra"]["routes"] == []
+    assert "Routes of extra are not literal and are not listed." in plan["warnings"]
+
+
+@pytest.mark.parametrize("failing", ["TemporaryDirectory", "_compare_present"])
+def test_install_plan_reports_os_errors_as_command_errors(tmp_path, monkeypatch, failing):
+    target = _client(tmp_path, monkeypatch)
+    before = _tree(target)
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("simulated unreadable path")
+
+    monkeypatch.setattr(install_kit_module, failing, refuse)
+    with pytest.raises(CommandError, match="simulated unreadable path"):
+        _plan(SOURCE_ROOT, "audit")
+    assert _tree(target) == before

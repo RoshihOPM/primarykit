@@ -113,6 +113,76 @@ uv run python manage.py makemigrations orders
 uv run python manage.py migrate
 ```
 
+`--dry-run` prints the installation plan and writes nothing to the project: the
+dependency closure in install order; the files and routes each new module adds;
+for already present modules, the source files that differ from yours or are
+`missing` from it (the installer leaves those modules as they are);
+manifest-declared env variables, middleware, throttle rates and job handlers;
+migration policy, follow-up commands and `CATALOG_MODE` / `INVENTORY_MODE`
+pins. It runs the same checks as the real installation and fails when that would
+refuse. Add `--json` for machine-readable output. The plan does not cover Python
+packages, settings that `config/settings/base.py` reads on its own (for example
+`REDIS_CACHE_*`, `CELERY_*`), or optional routes of already present modules that
+the new ones switch on. A generated project shows a few source-only `core` tests
+as `missing`, and `storage` installed without `organizations` shows two tests the
+installer leaves out on purpose; that is expected.
+
+For example, `install_kit_module privacy --source ../primarykit --dry-run` in a
+project generated with `--apps tasks`:
+
+```text
+Will install: audit, privacy
+Dry run: nothing was written to the project.
+
+Dependency closure, in install order:
+  core: present (migrations: none)
+  notifications: present (migrations: none)
+  users: present (migrations: client)
+  audit: install (migrations: client)
+  tasks: present (migrations: bundled)
+  privacy: install (migrations: client)
+
+core: already present. The real command leaves it as it is (see scripts/module_upgrade.py in the kit).
+  missing: apps/core/tests/test_doctor.py
+  missing: apps/core/tests/test_module_scaffold.py
+  missing: apps/core/tests/test_module_upgrade.py
+  missing: apps/core/tests/test_project_generator.py
+
+audit: creates 13 files
+  apps/audit/__init__.py
+  apps/audit/admin.py
+  apps/audit/apps.py
+  apps/audit/domain.py
+  apps/audit/manifest.py
+  apps/audit/models.py
+  apps/audit/serializers.py
+  apps/audit/services.py
+  apps/audit/statistics.py
+  apps/audit/tests/__init__.py
+  apps/audit/tests/test_audit.py
+  apps/audit/urls.py
+  apps/audit/views.py
+  route api/v1/admin/audit/
+
+privacy: creates 8 files
+  apps/privacy/__init__.py
+  apps/privacy/apps.py
+  apps/privacy/domain.py
+  apps/privacy/manifest.py
+  apps/privacy/models.py
+  apps/privacy/services.py
+  apps/privacy/tests/__init__.py
+  apps/privacy/tests/test_retention.py
+  job handler privacy.execute = apps.privacy.services.process_retention_job
+
+Also updates: primarykit-origin.json
+
+After installing, restart Django.
+Then run:
+  python manage.py makemigrations audit privacy
+  python manage.py migrate
+```
+
 This command copies the required module closure from **trusted** source and does not overwrite an existing module. For generated clients with provenance metadata, it atomically records initial SHA-256 file snapshots for each newly installed module. Recheck the schema, routes, access policies and tests before deploying. **Commit the generated migrations: the client's CI only checks them (`makemigrations --check --dry-run`) and never generates them.** Installing into arbitrary third-party Django projects is not a supported promise.
 
 Before anything is copied, the installer checks every selected module the way the generator does, and installs nothing if a check fails:

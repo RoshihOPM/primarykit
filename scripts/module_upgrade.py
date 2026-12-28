@@ -7,8 +7,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -106,6 +109,131 @@ def source_differs_from_commit(source: Path, modules) -> list[str]:
     return problems
 
 
+class ReleaseError(ValueError):
+    """The ``--to`` guard cannot vouch for the source checkout."""
+
+
+def _release_differences(source: Path, listing: str) -> dict[str, str]:
+    """Compare everything on disk under ``apps/`` with an ``ls-tree -r -z`` listing.
+
+    ``git status`` cannot be trusted for this: it hides ignored files, index
+    flags and sparse checkouts. Only bytecode caches are not part of a release.
+    """
+    committed = {}
+    for record in filter(None, listing.split("\0")):
+        details, path = record.split("\t", 1)
+        if "__pycache__" not in path.split("/") and not path.endswith(".pyc"):
+            mode, _, oid = details.split()
+            committed[path] = (mode, oid)
+    apps = source / "apps"
+    if apps.is_symlink():
+        raise ReleaseError("Symlinked apps directory is unsafe")
+    differences, found = {}, set()
+    for current, directories, files in os.walk(apps, followlinks=False):
+        links = [name for name in directories if os.path.islink(os.path.join(current, name))]
+        directories[:] = [name for name in directories if name not in {"__pycache__", *links}]
+        for name in (*files, *links):
+            if name == "__pycache__" or name.endswith(".pyc"):
+                continue
+            file = Path(current) / name
+            path = file.relative_to(source).as_posix()
+            found.add(path)
+            if path not in committed:
+                differences[path] = "not in the commit"
+                continue
+            mode, oid = committed[path]
+            if file.is_symlink():
+                data = os.fsencode(os.readlink(file)) if mode == "120000" else None
+            else:
+                data = file.read_bytes() if mode != "120000" and file.is_file() else None
+            algorithm = "sha1" if len(oid) == 40 else "sha256"
+            if (
+                data is None
+                or oid != hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+            ):
+                differences[path] = "modified"
+    differences.update(dict.fromkeys(committed.keys() - found, "missing"))
+    return differences
+
+
+def require_release(*, source: Path, ref: str) -> str:
+    """Return the commit of ``ref`` only if the source checkout already is that commit.
+
+    A guard, never a checkout: nothing is fetched, switched or refreshed in the
+    source, so the operator decides which code is on disk.
+    """
+    source = source.expanduser().resolve()
+    # A partial clone must not download objects just to answer the guard (Git >= 2.43.4).
+    # Replace refs would let the checkout hold bytes that are not in the named commit.
+    environment = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+
+    def git(*args: str) -> str | None:
+        try:
+            done = subprocess.run(
+                # --no-optional-locks: even ``status`` must not rewrite the source index.
+                [
+                    "git",
+                    "--no-optional-locks",
+                    # A configured fsmonitor hook or daemon must not run for a read-only check.
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    str(source),
+                    *args,
+                ],
+                capture_output=True,
+                encoding="utf-8",
+                errors="surrogateescape",
+                env=environment,
+                check=False,
+            )
+        except OSError:
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    def commit_of(name: str) -> str | None:
+        found = git("rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}")
+        return found.strip() if found else None
+
+    top = git("rev-parse", "--show-toplevel")
+    if top is None or Path(top.rstrip("\n")).resolve() != source:
+        raise ReleaseError(f"--to needs the source to be a Git checkout root: {source}")
+    if ref.startswith("-"):
+        raise ReleaseError(f"A ref must not start with '-': {ref}")
+    wanted = commit_of(ref)
+    if wanted is None:
+        raise ReleaseError(f"Unknown ref in the source repository: {ref}")
+    head = commit_of("HEAD")
+    if head is None:
+        raise ReleaseError(f"Cannot read HEAD of the source checkout: {source}")
+    if head != wanted:
+        raise ReleaseError(
+            f"Source checkout is at a different commit. Requested {ref} is commit {wanted}; "
+            f"source HEAD is commit {head}. Nothing was written. Check it out yourself: "
+            f"git -C {shlex.quote(str(source))} checkout --detach {wanted}"
+        )
+    status = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    listing = git("ls-tree", "-r", "-z", "--full-tree", wanted, "--", "apps/")
+    if status is None or listing is None:
+        raise ReleaseError(f"Git cannot compare the source checkout with commit {wanted}")
+    differences = {
+        entry[3:]: "untracked" if entry.startswith("??") else "uncommitted change"
+        for entry in status.split("\0")
+        if entry
+    }
+    differences.update(_release_differences(source, listing))
+    if differences:
+        shown = ", ".join(f"{path} ({differences[path]})" for path in sorted(differences)[:5])
+        more = f" and {len(differences) - 5} more" if len(differences) > 5 else ""
+        raise ReleaseError(
+            f"Source checkout does not match commit {wanted} (requested {ref}). "
+            f"{len(differences)} path(s) differ: {shown}{more}. Nothing was written."
+        )
+    if not (source / "apps" / "core" / "manifest.py").is_file():
+        raise ReleaseError("Source is missing a PrimaryKit module catalog")
+    return wanted
+
+
 def compare_modules(*, source: Path, project: Path) -> dict:
     """Never mutate either checkout, load arbitrary Python, or print file contents."""
     source = source.expanduser().resolve()
@@ -188,7 +316,9 @@ def compare_modules(*, source: Path, project: Path) -> dict:
     }
 
 
-def apply_safe_updates(*, source: Path, project: Path) -> dict:
+def apply_safe_updates(
+    *, source: Path, project: Path, recheck: Callable[[str | None], None] | None = None
+) -> dict:
     """Copy only conflict-free, non-contract Python changes into a client.
 
     Fails closed if *any* installed module requires review. This is not a
@@ -266,6 +396,7 @@ def apply_safe_updates(*, source: Path, project: Path) -> dict:
         # Re-anchor module ancestry only when source files exactly match a
         # committed Git snapshot; an uncommitted source checkout has no immutable base.
         refs = metadata.get("module_source_refs")
+        revision = None
         if isinstance(refs, dict):
             try:
                 head = subprocess.run(
@@ -275,7 +406,16 @@ def apply_safe_updates(*, source: Path, project: Path) -> dict:
                     check=False,
                 )
                 dirty = subprocess.run(
-                    ["git", "-C", str(source), "status", "--porcelain", "--", "apps"],
+                    [
+                        "git",
+                        "--no-optional-locks",
+                        "-C",
+                        str(source),
+                        "status",
+                        "--porcelain",
+                        "--",
+                        "apps",
+                    ],
                     capture_output=True,
                     text=True,
                     check=False,
@@ -300,6 +440,8 @@ def apply_safe_updates(*, source: Path, project: Path) -> dict:
         staged_origin.write_text(
             json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        if recheck:
+            recheck(revision)
         applied = []
         created_dirs = []
         try:
@@ -335,6 +477,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", type=Path, default=Path.cwd())
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--to",
+        metavar="REF",
+        help="Require a clean source checkout whose HEAD is the commit of this tag, SHA or ref",
+    )
     parser.add_argument(
         "--three-way-plan", action="store_true", help="Read-only Git-backed merge assessment"
     )
@@ -377,7 +524,38 @@ def main(argv: list[str] | None = None) -> int:
         args.accept_reviewed or args.merged_path or args.keep_client_migrations
     ) and not args.apply_three_way:
         parser.error("Reviewed acceptance options require --apply-three-way")
+    if args.to is None:
+        return _run(args)
+    try:
+        commit = require_release(source=args.source, ref=args.to)
+
+        def recheck(revision: str | None) -> None:
+            """Just before an apply writes: the source must not have moved meanwhile."""
+            if revision is not None and revision != commit:
+                raise ReleaseError(
+                    f"Source HEAD moved from commit {commit} to {revision} during the run. "
+                    "Nothing was written."
+                )
+            require_release(source=args.source, ref=commit)
+
+        return _run(args, {"requested_ref": args.to, "resolved_commit": commit}, recheck)
+    except (ReleaseError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run(args: argparse.Namespace, release: dict | None = None, recheck=None) -> int:
+    release = release or {}
+    heading = (
+        f"Source release: {release['requested_ref']} (commit {release['resolved_commit']})"
+        if release
+        else ""
+    )
     if args.apply_three_way:
+        # Run as a script, only scripts/ is on sys.path; the package lives one level up.
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.append(root)
         from scripts.apply_module_upgrade import apply_three_way_updates
 
         result = apply_three_way_updates(
@@ -386,17 +564,20 @@ def main(argv: list[str] | None = None) -> int:
             accept_reviewed=tuple(args.accept_reviewed),
             merged_paths=tuple(args.merged_path),
             keep_client_migrations=tuple(args.keep_client_migrations),
+            recheck=recheck,
         )
         if args.json:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(json.dumps(result | release, indent=2, ensure_ascii=False))
         else:
+            if release:
+                print(heading)
             print(
                 f"Applied {len(result['updated'])} non-schema changes to client branch; "
                 f"accepted reviewed modules: {', '.join(result['accepted']) or 'none'}."
             )
         return 0
     result = (
-        apply_safe_updates(source=args.source, project=args.project)
+        apply_safe_updates(source=args.source, project=args.project, recheck=recheck)
         if args.apply_safe
         else (
             three_way_plan(source=args.source, project=args.project)
@@ -404,8 +585,10 @@ def main(argv: list[str] | None = None) -> int:
             else compare_modules(source=args.source, project=args.project)
         )
     )
+    if release and not args.json:
+        print(heading)
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(result | release, indent=2, ensure_ascii=False))
     elif args.three_way_plan:
         for item in result["candidates"]:
             print(f"{item['module']}/{item['path']}: {item['reason'] or 'clean merge possible'}")

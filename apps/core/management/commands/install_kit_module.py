@@ -1,6 +1,7 @@
 """Install a portable module and its hard dependencies from a trusted source kit.
 
 Usage in a generated project:
+    python manage.py install_kit_module storage --source ../primarykit --dry-run
     python manage.py install_kit_module storage --source ../primarykit
     python manage.py install_kit_module inventory --source ../primarykit
 Restart Django afterwards. Generate and commit migrations for modules whose
@@ -25,6 +26,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.core.doctor import _manifest as _validate_manifest
+from apps.core.doctor import _mode
 
 MODULE_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 NEVER_COPIED = ("__pycache__", "*.pyc", ".pytest_cache")
@@ -98,6 +100,21 @@ def _copy_ignore(module: Path, policy: str):
     return ignore
 
 
+def _declaration(manifest: Path) -> dict[str, ast.expr]:
+    """Keyword arguments of ``MODULE = Module(...)``, parsed and never executed."""
+    call = next(
+        node.value
+        for node in ast.parse(manifest.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "MODULE" for t in node.targets)
+    )
+    return {keyword.arg: keyword.value for keyword in call.keywords}
+
+
+def _literal(declaration: dict[str, ast.expr], name: str, default):
+    return ast.literal_eval(declaration[name]) if name in declaration else default
+
+
 def _inspect_modules(apps: Path, order: list[str]) -> dict[str, str]:
     """Check module trees under ``apps`` and return each migration policy.
 
@@ -113,20 +130,7 @@ def _inspect_modules(apps: Path, order: list[str]) -> dict[str, str]:
             raise CommandError(f"Refusing symlinked source path: apps/{name}")
         try:
             _validate_manifest(manifest, name)
-            declaration = next(
-                node.value
-                for node in ast.parse(manifest.read_text(encoding="utf-8")).body
-                if isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "MODULE" for t in node.targets)
-            )
-            policy = next(
-                (
-                    ast.literal_eval(keyword.value)
-                    for keyword in declaration.keywords
-                    if keyword.arg == "migration_policy"
-                ),
-                "none",
-            )
+            policy = _literal(_declaration(manifest), "migration_policy", "none")
         except (OSError, SyntaxError, ValueError, KeyError, TypeError) as exc:
             raise CommandError(
                 f"apps/{name}/manifest.py is not supported by this project's module "
@@ -286,6 +290,269 @@ def _updated_origin(
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def _stage_modules(
+    source: Path, stage: Path, order: list[str], existing: set[str], policies: dict[str, str]
+) -> None:
+    """Build in ``stage`` the exact folders that installation moves into ``apps/``."""
+    for name in order:
+        module = source / "apps" / name
+        # Never dereference a link that appears after the preflight.
+        shutil.copytree(
+            module,
+            stage / name,
+            ignore=_copy_ignore(module, policies[name]),
+            symlinks=True,
+        )
+    # Validate the staged bytes themselves before anything is moved.
+    if _inspect_modules(stage, order) != policies:
+        raise CommandError("Source manifests changed during installation.")
+    final = existing | set(order)
+    if "storage" in order and "organizations" not in final:
+        # Tenant test modules require optional Organizations models.
+        for name in ("test_storage.py", "test_seaweedfs_integration.py"):
+            (stage / "storage" / "tests" / name).unlink(missing_ok=True)
+
+
+def _follow_up(order: list[str], policies: dict[str, str]) -> list[str]:
+    """Commands the operator runs after installing; the installer runs none."""
+    client = [name for name in order if policies[name] == "client"]
+    commands = [f"python manage.py makemigrations {' '.join(client)}"] if client else []
+    if client or "bundled" in {policies[name] for name in order}:
+        commands.append("python manage.py migrate")
+    return commands
+
+
+def _compare_present(source_module: Path, project_module: Path) -> tuple[list[str], list[str]]:
+    """Files of a present module that differ from, or are absent from, the project.
+
+    Project symlinks are never followed.
+    """
+    try:
+        policy = _literal(_declaration(source_module / "manifest.py"), "migration_policy", "none")
+    except (OSError, SyntaxError, ValueError, TypeError, StopIteration) as exc:
+        raise CommandError(f"Invalid module manifest: {source_module}") from exc
+    ignore = _copy_ignore(source_module, policy)
+    differing, missing = [], []
+    for current, directories, files in os.walk(source_module, followlinks=False):
+        ignored = ignore(current, directories + files)
+        directories[:] = sorted(entry for entry in directories if entry not in ignored)
+        for entry in sorted(set(files) - set(ignored)):
+            incoming = Path(current) / entry
+            relative = incoming.relative_to(source_module)
+            target = project_module / relative
+            if not target.exists() and not target.is_symlink():
+                missing.append(relative.as_posix())
+            elif (
+                not target.is_file()
+                or incoming.is_symlink()
+                or target.is_symlink()
+                or not target.resolve().is_relative_to(project_module.resolve())
+                or incoming.read_bytes() != target.read_bytes()
+            ):
+                differing.append(relative.as_posix())
+    return sorted(differing), sorted(missing)
+
+
+def _contributions(module: Path) -> dict:
+    """Settings-facing manifest declarations of an already validated module."""
+    declaration = _declaration(module / "manifest.py")
+    env_settings = declaration["env_settings"].elts if "env_settings" in declaration else []
+    fields = (tuple(ast.literal_eval(arg) for arg in item.args) for item in env_settings)
+    return {
+        "env_settings": [
+            {"name": name, "kind": kind, "default": default} for name, kind, default in fields
+        ],
+        "middleware": list(_literal(declaration, "middleware", ())),
+        "throttle_rates": dict(_literal(declaration, "throttle_rates", ())),
+        "job_handlers": dict(_literal(declaration, "job_handlers", ())),
+    }
+
+
+def _routes(module: Path, mode: str | None, installed: set[str]) -> list[dict]:
+    """Manifest routes, and whether this project would register each one.
+
+    Raises ValueError when a manifest builds its routes from non-literals.
+    """
+    declaration = _declaration(module / "manifest.py")
+    calls = declaration["routes"].elts if "routes" in declaration else []
+    routes = []
+    for call in calls:
+        if not isinstance(call, ast.Call):
+            raise ValueError("Route() call expected")
+        values = dict(zip(("prefix", "requires", "mode", "urlconf"), call.args, strict=False))
+        values |= {keyword.arg: keyword.value for keyword in call.keywords}
+        route = {"requires": (), "mode": None} | {
+            key: ast.literal_eval(value) for key, value in values.items() if key != "urlconf"
+        }
+        routes.append(
+            {
+                "prefix": route["prefix"],
+                "requires": list(route["requires"]),
+                "mode": route["mode"],
+                "active": route["mode"] in {None, mode} and set(route["requires"]) <= installed,
+            }
+        )
+    return routes
+
+
+def build_plan(*, source: Path, destination: Path, requested: str, existing: set[str]) -> dict:
+    """Describe an installation without writing to the project.
+
+    Modules are staged in a system temporary directory and pass the same checks
+    as a real installation, so whatever would refuse it is raised here too.
+    """
+    closure = install_order(source=source, existing=set(), requested=requested)
+    order = [name for name in closure if name not in existing]
+    if order and (source / "apps").is_symlink():
+        raise CommandError("Refusing symlinked source path: apps")
+    policies = _inspect_modules(source / "apps", order)
+    origin = destination / "primarykit-origin.json"
+    modules, warnings, updates = [], [], []
+    with TemporaryDirectory(prefix="primarykit-plan-") as temp:
+        stage = Path(temp)
+        try:
+            if order:
+                _stage_modules(source, stage, order, existing, policies)
+                for name in order:
+                    target = destination / "apps" / name
+                    if target.exists() or target.is_symlink():
+                        raise CommandError(f"Module already exists: {target}")
+                if _updated_origin(origin, order, stage, source, policies) is not None:
+                    updates.append(origin.name)
+        except (OSError, ValueError, CommandError) as exc:
+            raise CommandError(f"Module installation would fail: {exc}") from exc
+        for name in closure:
+            installed = destination / "apps" / name
+            if name in order:
+                created = sorted(
+                    f"apps/{name}/{path.relative_to(stage / name).as_posix()}"
+                    for path in (stage / name).rglob("*")
+                    if path.is_file()
+                )
+                mode = _mode(
+                    destination / "config" / "settings" / "base.py", f"{name.upper()}_MODE"
+                )
+                try:
+                    routes = _routes(stage / name, mode, existing | set(order))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    routes = []
+                    warnings.append(f"Routes of {name} are not literal and are not listed.")
+                modules.append(
+                    {
+                        "name": name,
+                        "status": "install",
+                        "migration_policy": policies[name],
+                        "creates": created,
+                        "differs": [],
+                        "missing": [],
+                        "routes": routes,
+                        **_contributions(stage / name),
+                    }
+                )
+                continue
+            policy = None
+            if (installed / "manifest.py").is_file():
+                try:
+                    declaration = _declaration(installed / "manifest.py")
+                    policy = _literal(declaration, "migration_policy", "none")
+                except (OSError, SyntaxError, ValueError, TypeError, StopIteration):
+                    warnings.append(f"apps/{name}/manifest.py in this project cannot be read.")
+            else:
+                warnings.append(
+                    f"apps/{name}/ exists without manifest.py: the installer treats it as "
+                    "present and will not install the kit module."
+                )
+            differs, missing = _compare_present(source / "apps" / name, installed)
+            modules.append(
+                {
+                    "name": name,
+                    "status": "present",
+                    "migration_policy": policy,
+                    "creates": [],
+                    "differs": [f"apps/{name}/{path}" for path in differs],
+                    "missing": [f"apps/{name}/{path}" for path in missing],
+                }
+            )
+
+    # Schema modes come from this project; installation never changes them.
+    schema_modes = {}
+    for name in ("catalog", "inventory"):
+        if name not in closure:
+            continue
+        setting = f"{name.upper()}_MODE"
+        mode = _mode(destination / "config" / "settings" / "base.py", setting)
+        schema_modes[setting] = mode
+        needed = {"organizations"} | ({"catalog"} if name == "inventory" else set())
+        missing = sorted(needed - existing - set(order))
+        if mode not in {"tenant", "standalone"}:
+            warnings.append(f"Pin {setting} to 'standalone' or 'tenant' before makemigrations.")
+        elif mode == "tenant" and missing:
+            warnings.append(
+                f"{setting} is 'tenant' but {', '.join(missing)} will be missing: "
+                "Django will not start."
+            )
+    return {
+        "module": requested,
+        "source": str(source),
+        "project": str(destination),
+        "install_order": order,
+        "modules": modules,
+        "updates": updates,
+        "schema_modes": schema_modes,
+        "follow_up": _follow_up(order, policies),
+        "warnings": warnings,
+    }
+
+
+def render_plan(plan: dict) -> str:
+    order = plan["install_order"]
+    lines = [
+        "Will install: " + ", ".join(order)
+        if order
+        else "Module and all dependencies are already present.",
+        "Dry run: nothing was written to the project.",
+        "",
+        "Dependency closure, in install order:",
+    ]
+    for module in plan["modules"]:
+        policy = module["migration_policy"] or "unknown"
+        lines.append(f"  {module['name']}: {module['status']} (migrations: {policy})")
+    for module in plan["modules"]:
+        name = module["name"]
+        if module["status"] == "install":
+            lines += ["", f"{name}: creates {len(module['creates'])} files"]
+            lines += [f"  {path}" for path in module["creates"]]
+            for field in module["env_settings"]:
+                default = field["default"]
+                lines.append(f"  env {field['name']} ({field['kind']}, default {default!r})")
+            lines += [f"  middleware {path}" for path in module["middleware"]]
+            lines += [f"  throttle rate {k} = {v}" for k, v in module["throttle_rates"].items()]
+            lines += [f"  job handler {k} = {v}" for k, v in module["job_handlers"].items()]
+            for route in module["routes"]:
+                note = "" if route["active"] else " (not registered in this project)"
+                lines.append(f"  route {route['prefix']}{note}")
+        elif module["differs"] or module["missing"]:
+            lines += [
+                "",
+                f"{name}: already present. The real command leaves it as it is "
+                "(see scripts/module_upgrade.py in the kit).",
+            ]
+            for key in ("differs", "missing"):
+                lines += [f"  {key}: {path}" for path in module[key]]
+    if plan["updates"]:
+        lines += ["", "Also updates: " + ", ".join(plan["updates"])]
+    if plan["schema_modes"]:
+        lines += ["", "Schema mode pins in config/settings/base.py:"]
+        lines += [f"  {key} = {value!r}" for key, value in plan["schema_modes"].items()]
+    if order:
+        lines += ["", "After installing, restart Django."]
+        if plan["follow_up"]:
+            lines.append("Then run:")
+            lines += [f"  {command}" for command in plan["follow_up"]]
+    lines += [f"WARNING: {warning}" for warning in plan["warnings"]]
+    return "\n".join(lines)
+
+
 class Command(BaseCommand):
     help = "Copy a selected PrimaryKit module and all required module folders."
 
@@ -294,9 +561,14 @@ class Command(BaseCommand):
         parser.add_argument(
             "--source", required=True, type=Path, help="Trusted PrimaryKit checkout"
         )
-        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument(
+            "--dry-run", action="store_true", help="Print the plan; write nothing to the project"
+        )
+        parser.add_argument("--json", action="store_true", help="Print the --dry-run plan as JSON")
 
     def handle(self, *args, **options):
+        if options.get("json") and not options["dry_run"]:
+            raise CommandError("--json is only available with --dry-run.")
         source = options["source"].expanduser().resolve()
         destination = Path(settings.BASE_DIR).resolve()
         if source == destination:
@@ -304,40 +576,37 @@ class Command(BaseCommand):
         if not (source / "apps").is_dir() or not (destination / "apps").is_dir():
             raise CommandError("Expected apps/ in both source and destination.")
         existing = {path.name for path in (destination / "apps").iterdir() if path.is_dir()}
+        if options["dry_run"]:
+            try:
+                plan = build_plan(
+                    source=source,
+                    destination=destination,
+                    requested=options["module"],
+                    existing=existing,
+                )
+            except (OSError, SyntaxError, ValueError) as exc:
+                raise CommandError(f"Cannot build the installation plan: {exc}") from exc
+            as_json = options.get("json")
+            self.stdout.write(
+                json.dumps(plan, indent=2, ensure_ascii=False) if as_json else render_plan(plan)
+            )
+            return
         order = install_order(source=source, existing=existing, requested=options["module"])
         if not order:
             self.stdout.write("Module and all dependencies are already present.")
             return
         if (source / "apps").is_symlink():
             raise CommandError("Refusing symlinked source path: apps")
-        # Read-only preflight, so --dry-run reports the same refusals.
+        # Read-only preflight, shared with the --dry-run plan.
         policies = _inspect_modules(source / "apps", order)
         self.stdout.write("Will install: " + ", ".join(order))
-        if options["dry_run"]:
-            return
 
         # Copy outside active module paths first. On failure, remove new folders.
         created = []
         try:
             with TemporaryDirectory(prefix=".primarykit-install-", dir=destination) as temp:
                 stage = Path(temp)
-                for name in order:
-                    module = source / "apps" / name
-                    # Never dereference a link that appears after the preflight.
-                    shutil.copytree(
-                        module,
-                        stage / name,
-                        ignore=_copy_ignore(module, policies[name]),
-                        symlinks=True,
-                    )
-                # Validate the staged bytes themselves before anything is moved.
-                if _inspect_modules(stage, order) != policies:
-                    raise CommandError("Source manifests changed during installation.")
-                final = existing | set(order)
-                if "storage" in order and "organizations" not in final:
-                    # Tenant test modules require optional Organizations models.
-                    for name in ("test_storage.py", "test_seaweedfs_integration.py"):
-                        (stage / "storage" / "tests" / name).unlink(missing_ok=True)
+                _stage_modules(source, stage, order, existing, policies)
                 origin = destination / "primarykit-origin.json"
                 updated = _updated_origin(origin, order, stage, source, policies)
                 if updated is not None:
