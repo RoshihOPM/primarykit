@@ -4,14 +4,12 @@ All notable PrimaryKit source changes are described here. Generated clients have
 
 ## [Unreleased]
 
-### Added
-- Static project site in `site/` (EN/RU, no build step) and a `Project site` workflow that publishes it to GitHub Pages. The generator does not copy `site/` into clients.
-
-## [0.1.0-alpha.1] — 2026-11-17
+## [0.1.0-alpha.1] — 2026-12-28
 
 First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). Not production-certified; #88 and #89 remain open and are known limitations of this prerelease.
 
 ### Added
+- Static project site in `site/` (EN/RU, no build step) and a `Project site` workflow that publishes it to GitHub Pages. The generator does not copy `site/` into clients.
 - Reviewed acceptance for module upgrades (#89): `scripts/module_upgrade.py --apply-three-way --accept-reviewed MODULE... [--merged-path MODULE/PATH]... [--keep-client-migrations MODULE...]`. Contract files are still never written by the tool; a human places them in a client branch and the tool records the decision in `primarykit-origin.json`. Behaviour without the flags is unchanged.
 - Migration history decision at acceptance (#88): a differing `bundled` history is refused unless the client keeps its applied history explicitly (`--keep-client-migrations` or an earlier `client` pin). `scripts/migration_adoption.py` reports `client_owned_history` for such a module.
 - `scripts/release_baselines.json` and `scripts/ci_release_upgrade.py --baseline ID`: PostgreSQL upgrade scenario from three commit-pinned historical baselines, plus a `release-upgrades` CI matrix job. Scripted reviewer, six modules, no schema-changing upgrade; #88 and #89 remain open.
@@ -51,12 +49,11 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 
 ## [Не выпущено]
 
-- Статический сайт проекта в `site/` (EN/RU, без сборки) и workflow `Project site` для публикации на GitHub Pages. Генератор не копирует `site/` в клиентские проекты.
-
-## [0.1.0-alpha.1] — 17.11.2026
+## [0.1.0-alpha.1] — 28.12.2026
 
 Первый пре-релиз с тегом (`v0.1.0-alpha.1`, версия пакета `0.1.0a1`). Не сертифицирован для production; #88 и #89 открыты и являются известными ограничениями.
 
+- Статический сайт проекта в `site/` (EN/RU, без сборки) и workflow `Project site` для публикации на GitHub Pages. Генератор не копирует `site/` в клиентские проекты.
 - Принятие проверенных контрактных изменений при обновлении модулей (#89): `--apply-three-way --accept-reviewed`, `--merged-path`, `--keep-client-migrations`. Контрактные файлы инструмент по-прежнему не записывает; без флагов поведение прежнее.
 - Решение об истории миграций при принятии (#88); статус `client_owned_history` в `scripts/migration_adoption.py`.
 - `scripts/release_baselines.json` и `scripts/ci_release_upgrade.py`: сценарий обновления PostgreSQL-клиентов от трёх исторических коммитов и CI-задание `release-upgrades`. «Ревьюер» — скрипт, шесть модулей, обновлений с изменением схемы нет; #88 и #89 остаются открытыми.
