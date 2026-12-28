@@ -208,6 +208,21 @@ def test_changes_hidden_from_git_status_are_refused(tmp_path, capsys, hiding, ex
     assert expected in refused(source, client, capsys)
 
 
+def test_replace_ref_cannot_stand_in_for_the_release(tmp_path, capsys):
+    source, client = tasks_release(tmp_path)
+    identity = ("-c", "user.name=Tests", "-c", "user.email=tests@example.test")
+    wanted = git(source, "rev-parse", "v1.0.0^{commit}").strip()
+    (source / "apps" / "extra" / "notice.txt").write_text("not the released text\n")
+    git(source, *identity, "commit", "-qam", "stand-in", "--amend")
+    stand_in = git(source, "rev-parse", "HEAD").strip()
+    git(source, "replace", wanted, stand_in)
+    git(source, "reset", "-q", "--hard", wanted)
+    assert git(source, "rev-parse", "HEAD").strip() == wanted
+    assert git(source, "status", "--porcelain") == ""
+
+    refused(source, client, capsys)
+
+
 def test_many_differences_are_summarised_and_bytecode_is_ignored(tmp_path, capsys):
     source, client = released(tmp_path)
     cache = source / "apps" / "audit" / "__pycache__"

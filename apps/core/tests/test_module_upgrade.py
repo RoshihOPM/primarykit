@@ -797,6 +797,22 @@ def test_install_plan_lists_routes_and_whether_they_are_registered(tmp_path, mon
     assert "api/v1/orgs/extra/ (not registered in this project)" in text
 
 
+def test_install_plan_warns_when_routes_are_not_a_literal(tmp_path, monkeypatch):
+    _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    folder = _kit_module(source, "extra")
+    (folder / "manifest.py").write_text(
+        "from apps.core.module_registry import Module, Route\n"
+        'ROUTES = (Route("api/v1/extra/"),)\n'
+        'MODULE = Module(name="extra", routes=ROUTES)\n'
+    )
+
+    plan = _plan(source)
+
+    assert _planned(plan)["extra"]["routes"] == []
+    assert "Routes of extra are not literal and are not listed." in plan["warnings"]
+
+
 @pytest.mark.parametrize("failing", ["TemporaryDirectory", "_compare_present"])
 def test_install_plan_reports_os_errors_as_command_errors(tmp_path, monkeypatch, failing):
     target = _client(tmp_path, monkeypatch)

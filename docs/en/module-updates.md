@@ -34,8 +34,9 @@ fetches or rewrites the source. It exits with code 1 and writes nothing when:
   end-of-line filters count as edited;
 - the source moves off that commit before an apply mode writes.
 
-In a partial clone the check does not download missing objects (Git 2.43.4 or
-newer). `--to` works with every mode above and below; `--json` output gains
+In a partial clone the check itself does not download missing objects (Git 2.43.4
+or newer); the three-way modes may still download the baseline blobs they merge
+from. Replace refs (`git replace`) are ignored by the check. `--to` works with every mode above and below; `--json` output gains
 `requested_ref` and `resolved_commit`.
 
 An older release does not contain the newer tool itself, so keep two

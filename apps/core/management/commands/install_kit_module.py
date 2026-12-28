@@ -434,7 +434,7 @@ def build_plan(*, source: Path, destination: Path, requested: str, existing: set
                 )
                 try:
                     routes = _routes(stage / name, mode, existing | set(order))
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError, AttributeError):
                     routes = []
                     warnings.append(f"Routes of {name} are not literal and are not listed.")
                 modules.append(

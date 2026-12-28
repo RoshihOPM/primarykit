@@ -124,7 +124,8 @@ refuse. Add `--json` for machine-readable output. The plan does not cover Python
 packages, settings that `config/settings/base.py` reads on its own (for example
 `REDIS_CACHE_*`, `CELERY_*`), or optional routes of already present modules that
 the new ones switch on. A generated project shows a few source-only `core` tests
-as `missing`; that is expected.
+as `missing`, and `storage` installed without `organizations` shows two tests the
+installer leaves out on purpose; that is expected.
 
 For example, `install_kit_module privacy --source ../primarykit --dry-run` in a
 project generated with `--apps tasks`:

@@ -164,13 +164,23 @@ def require_release(*, source: Path, ref: str) -> str:
     """
     source = source.expanduser().resolve()
     # A partial clone must not download objects just to answer the guard (Git >= 2.43.4).
-    environment = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
+    # Replace refs would let the checkout hold bytes that are not in the named commit.
+    environment = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
 
     def git(*args: str) -> str | None:
         try:
             done = subprocess.run(
                 # --no-optional-locks: even ``status`` must not rewrite the source index.
-                ["git", "--no-optional-locks", "-C", str(source), *args],
+                [
+                    "git",
+                    "--no-optional-locks",
+                    # A configured fsmonitor hook or daemon must not run for a read-only check.
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    str(source),
+                    *args,
+                ],
                 capture_output=True,
                 encoding="utf-8",
                 errors="surrogateescape",
