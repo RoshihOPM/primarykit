@@ -24,7 +24,23 @@ class UserReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class UserProfileUpdateSerializer(serializers.ModelSerializer):
+class ValidatedFieldsUpdateMixin:
+    """Write only the validated columns of an existing row.
+
+    ModelSerializer.update() saves the whole instance, which restores stale
+    password/is_active/is_superuser/email_verified values over a concurrent
+    change. The view supplies a row re-read under select_for_update().
+    """
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if validated_data:
+            instance.save(update_fields=list(validated_data))
+        return instance
+
+
+class UserProfileUpdateSerializer(ValidatedFieldsUpdateMixin, serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("first_name", "last_name")
@@ -170,7 +186,7 @@ class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField(write_only=True)
 
 
-class AdminUserUpdateSerializer(serializers.ModelSerializer):
+class AdminUserUpdateSerializer(ValidatedFieldsUpdateMixin, serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ("first_name", "last_name", "is_active")

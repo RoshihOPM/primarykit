@@ -6,7 +6,7 @@
 
 CLI — независимый Python-модуль в `apps/core/cli.py`. Он **копируется в созданный backend** и использует уже существующие генератор, installer, doctor и отчёт обновления. Дополнительный сервис, runtime-пакет PrimaryKit, Node или очереди Django не нужны.
 
-Запуск: `python -m apps.core.cli` (или `uv run python -m apps.core.cli`). **Глобальная команда `primarykit` через pip/pipx пока не устанавливается.**
+Запуск: `uv run python -m apps.core.cli` (или `python -m apps.core.cli` в активированном virtualenv проекта). **Глобальная команда `primarykit` через pip/pipx пока не устанавливается.**
 
 ### Создание проекта из каталога
 
@@ -21,11 +21,11 @@ uv run python -m apps.core.cli new ../crm-api --preset crm --git-init
 
 ```bash
 cd ../crm-api
-python -m apps.core.cli modules list --json
-python -m apps.core.cli doctor --strict
-python -m apps.core.cli add listings --source ../primarykit --dry-run
-python -m apps.core.cli add listings --source ../primarykit
-python -m apps.core.cli upgrade --source ../primarykit --dry-run --json
+uv run python -m apps.core.cli modules list --json
+uv run python -m apps.core.cli doctor --strict
+uv run python -m apps.core.cli add listings --source ../primarykit --dry-run
+uv run python -m apps.core.cli add listings --source ../primarykit
+uv run python -m apps.core.cli upgrade --source ../primarykit --dry-run --json
 ```
 
 `add` требует **доверенного** исходного каталога и вызывает `manage.py install_kit_module` без автоматических миграций. После подключения модуля нужно проверить diff, создать и закоммитить миграции, вручную выполнить rollout. `upgrade` в этом CLI **только показывает изменения**; никаких `--apply-safe` или `--apply-three-way` он не запускает. Созданный клиент не зависит от исходного PrimaryKit в runtime.
@@ -41,8 +41,8 @@ cd ../frontend
 npm install openapi-fetch
 npm install -D openapi-typescript typescript
 cd ../crm-api
-python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api --dry-run
-python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api
+uv run python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api --dry-run
+uv run python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api
 ```
 
 В frontend:

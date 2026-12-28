@@ -72,9 +72,13 @@ event = advance(
 
 ## Атомарность и ошибки
 
-В одной `transaction.atomic(using=queryset.db)`:
+В одной `transaction.atomic` на **write-алиасе** scoped QuerySet (алиас берется
+у блокирующего QuerySet, а не из `queryset.db`, который при router может
+указывать на read-реплику; conditional `UPDATE` и history используют тот же алиас):
 
-1. Выполняется `select_for_update()` по scoped QuerySet.
+1. Выполняется `select_for_update(of=("self",))` по scoped QuerySet: блокируется
+   только строка агрегата. Таблицы, присоединенные через `select_related()`
+   или фильтры, не блокируются, поэтому допустим и `select_related()` по nullable FK.
 2. Под row lock повторно проверяется разрешение, `expected_version`,
    допустимый переход, пермишен и guard.
 3. Один conditional `UPDATE` сравнивает **предыдущее состояние и версию**.

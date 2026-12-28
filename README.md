@@ -32,15 +32,26 @@ cp .env.example .env
 docker compose up -d db
 uv run python manage.py makemigrations users catalog inventory orders sales payments
 uv run python manage.py migrate
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
+uv run python manage.py createsuperuser
 uv run python manage.py runserver
+```
+
+`createsuperuser` asks for an email and a password; this is how you get the first account, because **public registration is disabled by default** (`POST /api/v1/auth/register/` answers 403 until you set `ALLOW_PUBLIC_REGISTRATION=true` in `.env`). In a second terminal, log in and call an authenticated endpoint:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login/ \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.test","password":"<your password>"}'
+# -> {"refresh":"...","access":"..."}
+curl http://127.0.0.1:8000/api/v1/users/me/ -H 'Authorization: Bearer <access token>'
 ```
 
 Test the API at `http://127.0.0.1:8000/health/live/`. Swagger is available at `/api/docs/` in debug/local settings. On PowerShell, replace `cp` with `Copy-Item`. **Commit the generated migrations to the client repository.**
 
 This example uses standalone Catalog and Inventory. For tenant mode, include `organizations` with `catalog inventory` **before the first migration**; do not switch modes on an existing database without a reviewed data migration.
 
-[Complete English guide](docs/en/getting-started.md) · [Русское руководство](docs/getting-started.md)
+[Complete English guide](docs/en/getting-started.md) · [Русское руководство](docs/getting-started.md) · [Troubleshooting](docs/en/troubleshooting.md)
 
 ## Available modules
 
@@ -64,7 +75,7 @@ For exact requirements, routes and compatibility constraints: [English module ca
 
 ## CLI workflows
 
-PrimaryKit also provides an offline CLI copied with every generated project: `python -m apps.core.cli`. It wraps existing commands for `new` (source-only), `modules list`, `add`, `doctor`, read-only `upgrade` and `sdk typescript`. The SDK produces a typed `openapi-fetch` client from **that project's own OpenAPI schema**, without requiring a source checkout or Node dependencies on the Django server. See the [CLI and TypeScript SDK guide](docs/en/cli-typescript-sdk.md).
+PrimaryKit also provides an offline CLI copied with every generated project: `uv run python -m apps.core.cli` (run it through `uv run` or an activated virtualenv; `add` and `sdk typescript` need Django). It wraps existing commands for `new` (source-only), `modules list`, `add`, `doctor`, read-only `upgrade` and `sdk typescript`. The SDK produces a typed `openapi-fetch` client from **that project's own OpenAPI schema**, without requiring a source checkout or Node dependencies on the Django server. See the [CLI and TypeScript SDK guide](docs/en/cli-typescript-sdk.md).
 
 Generate a minimal backend:
 
@@ -81,10 +92,10 @@ uv run python scripts/new_project.py ../warehouse --name warehouse --apps invent
 Install a trusted source module into a **previously generated PrimaryKit backend**:
 
 ```bash
-python manage.py install_kit_module orders --source ../primarykit --dry-run
-python manage.py install_kit_module orders --source ../primarykit
-python manage.py makemigrations orders
-python manage.py migrate
+uv run python manage.py install_kit_module orders --source ../primarykit --dry-run
+uv run python manage.py install_kit_module orders --source ../primarykit
+uv run python manage.py makemigrations orders
+uv run python manage.py migrate
 ```
 
 Installed modules register their Django applications and URLs via their manifests. A plain copy into an arbitrary non-PrimaryKit Django project is **not** guaranteed to work. There is **no automatic source update or migration** of client projects.
@@ -108,7 +119,7 @@ The source catalog additionally supports project presets, a project dry-run, a r
 
 - [Architecture and ownership](docs/en/architecture.md)
 - [Module list, dependencies and routes](docs/en/modules.md)
-- [Getting started](docs/en/getting-started.md)
+- [Getting started](docs/en/getting-started.md) · [Troubleshooting](docs/en/troubleshooting.md)
 - [Implemented features and limitations](docs/en/features.md) · [New module deep dives (#45–#52)](docs/en/README.md#newly-implemented-module-guides-4552)
 - [Production and security checklist](docs/en/operations.md)
 - [Current project status](docs/en/project-status.md)
@@ -130,11 +141,11 @@ CI additionally exercises detached generated clients, PostgreSQL, Docker and opt
 
 ## AI-agent workflow
 
-Generate a project, then inside the **generated client** run `python -m apps.core.agent_context --format markdown` to get an offline, project-specific agent brief. Give it to Codex together with `AGENTS.md`, relevant app files and tests. See [AI-assisted development](docs/ai-assisted-development.md).
+Generate a project, then inside the **generated client** run `uv run python -m apps.core.agent_context --format markdown` to get an offline, project-specific agent brief. Give it to Codex together with `AGENTS.md`, relevant app files and tests. See [AI-assisted development](docs/ai-assisted-development.md).
 
 ## CRM starter (optional)
 
-Select `--preset crm` to compose four standalone private API modules: Kanban, Leads, Contacts and Deals, plus opt-in `crm_pipeline` mapping for atomic Deal-to-Kanban projection. They have **no direct module dependencies or shared business model foreign keys**. Each can be installed individually with `--apps`. See [English CRM guide](docs/en/crm-starter.md) and [Russian CRM guide](docs/crm-starter.md).
+`--preset crm` selects twelve modules: the CRM building blocks `kanban`, `leads`, `contacts`, `deals` and the `crm_pipeline` adapter (atomic Deal-to-Kanban projection), **plus** `organizations`, `rbac`, `audit`, `storage`, `statistics`, `tasks` and `outbox`. Check any preset with `uv run python scripts/new_project.py ../x --name x --preset crm --dry-run`. For the CRM modules alone use `--apps kanban leads contacts deals crm_pipeline`. Kanban, Leads, Contacts and Deals are standalone private APIs with **no direct module dependencies or shared business model foreign keys**; each can be installed individually with `--apps`. See [English CRM guide](docs/en/crm-starter.md) and [Russian CRM guide](docs/crm-starter.md).
 
 ## Classified listings (optional)
 

@@ -36,10 +36,10 @@ PostgreSQL-матрица CI покрывает первоначальную г�
 [контракт bundled-миграций](bundled-migration-contract.md).
 
 ```bash
-python -m apps.core.migration_plan
-python scripts/migration_adoption.py --source . --project ../client-api
+uv run python -m apps.core.migration_plan
+uv run python scripts/migration_adoption.py --source . --project ../client-api
 # Проверка реестра применённых миграций в режиме только чтения:
-DATABASE_URL=postgresql://... python scripts/migration_adoption.py \
+DATABASE_URL=postgresql://... uv run python scripts/migration_adoption.py \
   --source . --project ../client-api --verify-postgres --strict
 ```
 

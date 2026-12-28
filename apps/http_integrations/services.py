@@ -8,13 +8,46 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _MAX_REQUEST = 65536
 _MAX_RESPONSE = 1048576
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _RETRYABLE = frozenset({429, 502, 503, 504})
 _KEY = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
+_READ_CHUNK = 65536
+_clock = time.monotonic
+
+
+_MAX_DECODE_ROUNDS = 3
+
+
+def _unsafe_path_chars(value):
+    return any(c < " " or c in "\\\x7f" for c in value)
+
+
+def _path_stays_inside(path):
+    """False when any decoding a provider or proxy may apply yields a dot segment.
+
+    Providers and proxies decode %2e%2e, %2f and %5c before routing, some decode
+    twice (%252e), and Java-style servers drop ";params" from a segment before
+    resolving it ("/a/..;/admin"). Every decoding round is checked; a path that
+    is still changing after the bound, or that is not valid UTF-8 once decoded
+    (overlong %c0%ae), is refused.
+    """
+    for _ in range(_MAX_DECODE_ROUNDS + 1):
+        if _unsafe_path_chars(path) or any(
+            segment.split(";", 1)[0] in {".", ".."} for segment in path.split("/")
+        ):
+            return False
+        try:
+            decoded = urllib.parse.unquote(path, errors="strict")
+        except UnicodeDecodeError:
+            return False
+        if decoded == path:
+            return True
+        path = decoded
+    return False
 
 
 class ProviderTransportError(RuntimeError):
@@ -35,7 +68,8 @@ def _open(request, timeout):
 @dataclass(frozen=True)
 class ProviderResponse:
     status: int
-    body: bytes
+    # Provider bodies can carry credentials or PII; keep them out of logs and tracebacks.
+    body: bytes = field(repr=False)
 
     def json(self):
         return json.loads(self.body.decode("utf-8"))
@@ -109,12 +143,15 @@ class ProviderClient:
             raise ValueError("Unsupported HTTP method")
         if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
             raise ValueError("Path must be relative to the trusted provider origin")
+        if " " in path or _unsafe_path_chars(path):
+            raise ValueError("Path cannot contain backslashes, spaces or control characters")
         parsed = urllib.parse.urlsplit(path)
         if (
-            parsed.scheme
+            not path.isascii()
+            or parsed.scheme
             or parsed.netloc
             or parsed.fragment
-            or any(segment in {".", ".."} for segment in parsed.path.split("/"))
+            or not _path_stays_inside(parsed.path)
         ):
             raise ValueError("Path cannot escape the configured HTTPS origin")
         if payload is not None and method in _SAFE_METHODS:
@@ -151,19 +188,19 @@ class ProviderClient:
         url = self.base_url + path
         for attempt in range(attempts):
             request = urllib.request.Request(url, data=body, headers=provided, method=method)
+            deadline = _clock() + self.timeout
             try:
-                with _open(request, self.timeout) as response:
-                    content = response.read(self.max_response_bytes + 1)
+                try:
+                    response = _open(request, self.timeout)
                     status = response.status
-            except urllib.error.HTTPError as exc:
-                status = exc.code
-                content = exc.read(self.max_response_bytes + 1)
-            except (
-                urllib.error.URLError,
-                TimeoutError,
-                ConnectionError,
-                http.client.HTTPException,
-            ) as exc:
+                except urllib.error.HTTPError as exc:
+                    # An error status still has a socket-backed body: read it under the
+                    # same guard as a success body, and close it.
+                    response, status = exc, exc.code
+                with response:
+                    content = self._read(response, deadline)
+            except (OSError, http.client.HTTPException) as exc:
+                # OSError covers URLError, timeouts, resets and ssl.SSLError mid-read.
                 if attempt + 1 < attempts:
                     time.sleep(min(0.25 * 2**attempt, 1.0))
                     continue
@@ -175,3 +212,20 @@ class ProviderClient:
                 continue
             return ProviderResponse(status=status, body=content)
         raise ProviderTransportError("Provider retries exhausted")
+
+    def _read(self, response, deadline):
+        """Read at most max_response_bytes + 1 bytes before the attempt deadline."""
+        # read1 returns after one socket read, so the deadline is rechecked between
+        # reads; a plain read(n) would block until n bytes or EOF.
+        read = getattr(response, "read1", response.read)
+        chunks = []
+        remaining = self.max_response_bytes + 1
+        while remaining > 0:
+            if _clock() >= deadline:
+                raise TimeoutError("Provider response deadline exceeded")
+            chunk = read(min(remaining, _READ_CHUNK))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)

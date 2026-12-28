@@ -12,13 +12,26 @@ class OrganizationSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "is_active")
 
 
-class OrganizationUpdateSerializer(serializers.ModelSerializer):
+class ValidatedFieldsUpdateMixin:
+    """Write only validated columns so a stale instance cannot undo other changes.
+
+    The view passes a row it re-read under select_for_update().
+    """
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=[*validated_data, "updated_at"])
+        return instance
+
+
+class OrganizationUpdateSerializer(ValidatedFieldsUpdateMixin, serializers.ModelSerializer):
     class Meta:
         model = Organization
         fields = ("name",)
 
 
-class BranchSerializer(serializers.ModelSerializer):
+class BranchSerializer(ValidatedFieldsUpdateMixin, serializers.ModelSerializer):
     class Meta:
         model = Branch
         fields = ("id", "code", "name", "is_active")

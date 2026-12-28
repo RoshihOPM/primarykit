@@ -34,10 +34,17 @@ MODULE = Module(
     optional=("catalog", "statistics", "audit"),
     routes=(Route("api/v1/reviews/"),),
     priority=90,
+    migration_policy="client",
 )
 ```
 
 Теперь `apps/reviews/` распознаётся автоматически. Root `INSTALLED_APPS` и `urls.py` редактировать не нужно.
+
+**`migration_policy` обязателен для модуля с моделями.** Значение по умолчанию — `"none"` («у модуля нет таблиц»). Если оставить его у модуля с `models.py`, модуль не попадёт в `uv run python -m apps.core.migration_plan`, в команду `makemigrations` сгенерированного README и в первую проверку клиентского CI, а генератор не поймёт, что клиенту нужно создать миграции. Допустимые значения:
+
+- `"none"` — нет моделей и миграций;
+- `"client"` — миграции создаёт, ревьюит и коммитит каждый клиентский проект (обычный случай); папка `migrations/` из каталога не копируется;
+- `"bundled"` — проверенная история миграций хранится в каталоге и копируется как есть (сейчас только `tasks`); её нельзя перегенерировать, см. [контракт bundled-миграций](bundled-migration-contract.md).
 
 Необязательные декларативные поля `Module` (только литералы, без исполняемых hooks; общий `config/settings/base.py` править не нужно):
 
@@ -46,7 +53,7 @@ MODULE = Module(
 - `throttle_rates=(("reviews_write", "30/min"),)` — DRF throttle scopes;
 - `job_handlers=(("reviews.digest", "apps.reviews.jobs.send_digest"),)` — код фонового задания Tasks → путь к handler внутри `apps.<name>.`; попадает в `BACKGROUND_JOB_HANDLERS`, коды уникальны среди всех модулей. Без установленного `tasks` запись ничего не выполняет, поэтому такой модуль обычно указывает `tasks` в `requires`.
 
-Ошибочное или повторяющееся значение останавливает запуск Django, а `python -m apps.core.doctor` проверяет те же поля статически. Структурные настройки (`CACHES`, `STORAGES`, `LOGGING`, Celery) намеренно остаются в `config/settings/base.py`. Не используйте `app.ready()` для неожиданных изменений БД.
+Ошибочное или повторяющееся значение останавливает запуск Django, а `uv run python -m apps.core.doctor` проверяет те же поля статически. Структурные настройки (`CACHES`, `STORAGES`, `LOGGING`, Celery) намеренно остаются в `config/settings/base.py`. Не используйте `app.ready()` для неожиданных изменений БД.
 
 ## 3. Спроектируйте доменные правила
 
@@ -87,4 +94,4 @@ uv run pytest apps/reviews
 
 ## Source-only module scaffolding
 
-New source catalog modules can be started with `python scripts/module_scaffold.py create reviews --requires users --dry-run` followed by the same command without `--dry-run`. For a static dependency graph use `python scripts/module_scaffold.py graph --format dot`. The CLI never creates migrations or changes an existing module. Details: [Module scaffold and dependency graph](module-scaffold.md).
+New source catalog modules can be started with `uv run python scripts/module_scaffold.py create reviews --requires users --dry-run` followed by the same command without `--dry-run`. For a static dependency graph use `uv run python scripts/module_scaffold.py graph --format dot`. The CLI never creates migrations or changes an existing module. Details: [Module scaffold and dependency graph](module-scaffold.md).

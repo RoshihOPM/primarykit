@@ -50,6 +50,6 @@ Dispatcher handler `outbox.dispatch` is declared in `apps/outbox/manifest.py` (`
 - HTTP/webhook/Celery delivery errors should raise exceptions to trigger job retry. Configure max retry time, delivery alerts and redrive policy.
 - Do not store secrets, auth tokens, or unnecessary personal data in the event envelope. DB retention must be decided in each product, particularly where personal data must be erased.
 
-Start worker in a separate process: `python manage.py run_background_jobs`. Outbox uses the Tasks module's `BACKGROUND_JOB_HANDLERS` and job table, so migration command includes `tasks` only. Do **not** run `makemigrations` automatically in production.
+Start worker in a separate process: `uv run python manage.py run_background_jobs`. Outbox has no tables of its own (`migration_policy` is `none`): it uses the Tasks module's `BACKGROUND_JOB_HANDLERS` and job table. Tasks ships a bundled migration history, so neither `outbox` nor `tasks` appears in your `makemigrations` command; plain `migrate` creates the job table. Never run `makemigrations` in production.
 
 See [Tasks](tasks-architecture.md) and [Celery](celery-rabbitmq.md).

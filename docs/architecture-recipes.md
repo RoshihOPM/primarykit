@@ -5,20 +5,20 @@
 ## 1. Персональный CRM / заявки
 
 ```bash
-uv run python scripts/new_project.py ../crm-api --name crm-api --apps audit storage statistics
+uv run python scripts/new_project.py ../crm-api --name crm-api --apps leads audit storage statistics
 ```
 
-- Собственный контекст `leads`: заявка, pipeline, ответственный менеджер и ACL.
+- Готовый модуль `leads` — стартовая реализация приватных лидов с жизненным циклом и необязательным `assigned_to`; pipeline, ACL команды и собственные поля дорабатываются в клиентском проекте. Соседние блоки `contacts`, `deals`, `kanban` и адаптер `crm_pipeline` ставятся отдельно или через `--preset crm` ([CRM Starter](crm-starter.md)).
 - Users — аутентификация; Audit — техническое журналирование; Storage — вложения.
 - Не включайте Orders/Inventory без подтверждённых бизнес-требований.
 
 ## 2. Автомаркет / classifieds
 
 ```bash
-uv run python scripts/new_project.py ../automarket-api --name automarket-api --apps audit storage statistics
+uv run python scripts/new_project.py ../automarket-api --name automarket-api --apps listings favorites chat audit storage statistics
 ```
 
-- Создайте `listings`, `moderation`, `chats`, `promotions` как отдельные контексты.
+- Объявления с модерацией, избранное и приватные диалоги уже есть в каталоге: [`listings`](listings.md), [`favorites`](favorites.md), [`chat`](chat-realtime.md). `promotions`, проверку VIN/марки/модели и собственные правила модерации создайте как отдельные клиентские контексты.
 - `listings` — не `catalog.Product` по умолчанию: другая модель владения, модерации и публикации.
 - Для внутренней валюты нужен отдельный финансовый ledger, идемпотентность и транзакционные проверки; существующие Payments не являются TrustCredits/кошельком.
 
@@ -45,7 +45,7 @@ uv run python scripts/new_project.py ../integration-api --name integration-api
 
 ```bash
 cd ../crm-api  # или каталог выбранного продукта
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
 uv sync --locked
 uv run python manage.py makemigrations users
 uv run python manage.py migrate

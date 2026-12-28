@@ -69,6 +69,10 @@ def test_invalid_timestamps_fail_closed():
         (start.replace(tzinfo=None), end, None),
         (start, end, start),
         (start, end, start.replace(tzinfo=None)),
+        (None, end, None),
+        (start, None, None),
+        (None, None, None),
+        ("2026-10-01", end, None),
     ):
         with pytest.raises(QuotaRuleError):
             validate_window(*args)

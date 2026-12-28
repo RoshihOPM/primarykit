@@ -66,7 +66,7 @@ reviewed migrations.
 From a trusted source kit checkout, inspect a client's existing migration files:
 
 ```bash
-python scripts/migration_adoption.py --source . --project ../customer-backend
+uv run python scripts/migration_adoption.py --source . --project ../customer-backend
 ```
 
 The report inventories bundled histories (currently Tasks), distinguishes
@@ -86,7 +86,7 @@ The source-only audit can **additionally inspect the client's actual `django_mig
 ```bash
 # From the trusted PrimaryKit source checkout:
 export DATABASE_URL='postgresql://audit_user:...@db.example/client_db'
-python scripts/migration_adoption.py --source . --project ../customer-backend \
+uv run python scripts/migration_adoption.py --source . --project ../customer-backend \
   --verify-postgres --strict
 ```
 

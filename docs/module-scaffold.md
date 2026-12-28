@@ -3,7 +3,7 @@
 **Language:** English · [Guide](en/module-scaffold.md) · [Русский индекс](README.md)
 
 
-`python scripts/module_scaffold.py` is a **source-only** developer CLI. It lives under
+`uv run python scripts/module_scaffold.py` is a **source-only** developer CLI. It lives under
 `scripts/` and is intentionally absent from independent client backends created by
 `scripts/new_project.py`. It does not install packages, generate migrations, run
 Django or modify running services.
@@ -13,8 +13,8 @@ Django or modify running services.
 From the PrimaryKit **source checkout**:
 
 ```bash
-python scripts/module_scaffold.py create reviews --requires users --dry-run
-python scripts/module_scaffold.py create reviews --requires users
+uv run python scripts/module_scaffold.py create reviews --requires users --dry-run
+uv run python scripts/module_scaffold.py create reviews --requires users
 ```
 
 The CLI creates a new `apps/reviews/` directory containing:
@@ -33,15 +33,20 @@ creating any file. A failed write removes files created by that invocation.
 **Important:** Scaffolded modules have **no URL registrations, models,
 migrations, permissions, database handlers or business behavior**. Define the
 boundaries and ownership policy, add explicit routes and tests, then generate
-and commit migrations separately in each new client backend. Follow
+and commit migrations separately in each new client backend. The generated
+manifest contains only `name` and `requires`, so `migration_policy` keeps its
+default `"none"`. **When you add `models.py`, add `migration_policy="client"`
+to the manifest by hand**; otherwise the module is missing from
+`uv run python -m apps.core.migration_plan`, from the `makemigrations` command
+in the generated client README and from the first client CI migration check. Follow
 [module development](module-development.md) and
 [module compatibility](module-compatibility.md).
 
 ## Visualize dependencies
 
 ```bash
-python scripts/module_scaffold.py graph --format json
-python scripts/module_scaffold.py graph --format dot > module-graph.dot
+uv run python scripts/module_scaffold.py graph --format json
+uv run python scripts/module_scaffold.py graph --format dot > module-graph.dot
 # Optional, if Graphviz is installed:
 dot -Tsvg module-graph.dot -o module-graph.svg
 ```
@@ -55,7 +60,7 @@ required dependency cycles cause the CLI to fail with a nonzero exit status.
 The graph scanner uses **AST literal parsing** of manifests: it never imports
 or executes module manifests, starts Django, or connects to the database.
 It is a source development tool, not a replacement for
-`python -m apps.core.doctor --strict` in a generated client.
+`uv run python -m apps.core.doctor --strict` in a generated client.
 
 ## Verification
 

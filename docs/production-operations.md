@@ -13,6 +13,10 @@
 
 На production используйте `DJANGO_SETTINGS_MODULE=config.settings.production`, сильные secrets, явные `DJANGO_ALLOWED_HOSTS` и `DJANGO_CSRF_TRUSTED_ORIGINS`. Включайте `DJANGO_TRUST_PROXY_SSL_HEADER=true` исключительно если доверенный proxy перезаписывает этот header. Сверьте `client_max_body_size` с лимитом upload и ограничениями upstream.
 
+**`DJANGO_NUM_PROXIES`** — число доверенных reverse-proxy перед Django, которые перезаписывают или дополняют `X-Forwarded-For`. По умолчанию `0`: заголовок игнорируется, анонимные лимиты (`account_login`, регистрация, сброс пароля) считаются по `REMOTE_ADDR`. За одним Nginx из примера `deploy/nginx` задайте `DJANGO_NUM_PROXIES=1`, иначе у всех анонимных клиентов один адрес (адрес proxy) и **общий счётчик попыток входа** — один клиент может исчерпать лимит логина для всех. Не указывайте значение больше реальной цепочки: лишние адреса слева в заголовке пишет сам клиент. Подробнее: [rate-limiting](rate-limiting.md).
+
+Статика Django admin в поставляемых `compose.prod.yaml` и примере Nginx не раздаётся; что нужно добавить, описано в [развёртывании](deployment.md#известное-ограничение-статика-django-admin).
+
 ## Перед каждым релизом
 
 1. Проверить locked dependencies, doctor, Ruff, Django `check --deploy` и тесты бизнес-модулей.

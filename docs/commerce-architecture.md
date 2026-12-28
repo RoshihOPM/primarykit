@@ -49,7 +49,7 @@ uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
-Можно добавлять по одному: `python manage.py install_kit_module orders --source ../primarykit`, затем `makemigrations orders`, `migrate` и restart. Модули автоматически подключаются через `manifest.py`; тестовый пример исходит из backend-проекта **на базе PrimaryKit**.
+Можно добавлять по одному: `uv run python manage.py install_kit_module orders --source ../primarykit`, затем `makemigrations orders`, `migrate` и restart. Модули автоматически подключаются через `manifest.py`; тестовый пример исходит из backend-проекта **на базе PrimaryKit**.
 
 ## 4. API Orders
 

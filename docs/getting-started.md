@@ -22,8 +22,9 @@ uv run python scripts/new_project.py ../shop-api --name shop-api \
   --apps catalog inventory orders sales payments statistics audit \
   --git-init
 cd ../shop-api
-python -m apps.core.doctor --strict
 cp .env.example .env
+uv sync --locked
+uv run python -m apps.core.doctor --strict
 ```
 
 Для Windows PowerShell: `Copy-Item .env.example .env`. В `.env` для локального запуска проверьте `DATABASE_URL`, пароль БД и `DJANGO_SECRET_KEY`; не коммитьте секреты. Сгенерированные `pyproject.toml` и `uv.lock` относятся к **новому** проекту.
@@ -48,24 +49,47 @@ uv run python manage.py runserver
 curl http://127.0.0.1:8000/health/live/
 ```
 
-Swagger: `http://127.0.0.1:8000/api/docs/` при `config.settings.local`, если DEBUG включён. Авторизация API — JWT. Получить токен можно через Users endpoints; см. [Users API](users-architecture.md). Обычные пользовательские API защищены авторизацией.
+Swagger: `http://127.0.0.1:8000/api/docs/` при `config.settings.local`, если DEBUG включён.
+
+### Первый авторизованный запрос
+
+`createsuperuser` выше спрашивает email и пароль. Это способ получить первую учётную запись: **публичная регистрация по умолчанию выключена**, `POST /api/v1/auth/register/` отвечает 403 `Public registration is disabled.`, пока в `.env` не задано `ALLOW_PUBLIC_REGISTRATION=true` (включайте после настройки подтверждения email и защиты от злоупотреблений).
+
+Авторизация API — JWT. Во втором терминале при запущенном `runserver`:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login/ \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.test","password":"<ваш пароль>"}'
+# -> {"refresh":"...","access":"..."}
+curl http://127.0.0.1:8000/api/v1/users/me/ -H 'Authorization: Bearer <access-токен>'
+# -> {"id":"...","email":"admin@example.test","email_verified":true,...}
+```
+
+Без заголовка `Authorization` тот же запрос вернёт 401. Остальные endpoints: [Users API](users-architecture.md). Если что-то не получилось — [частые проблемы](troubleshooting.md).
 
 ## Вариант B: запустить исходный каталог для разработки
 
+> **Делайте это только в отдельном одноразовом клоне.** `makemigrations` создаёт в `apps/*/migrations/` неотслеживаемые файлы. Пока они лежат в checkout, генератор считает `apps/` изменённым: в `primarykit-origin.json` новых проектов `source_commit` становится `null`, а `module_source_refs` — пустым, и трёхсторонние обновления таких проектов требуют ручного ревью. Не генерируйте клиентские проекты из клона, в котором выполняли эти команды, и не коммитьте эти миграции в каталог.
+
 ```bash
-git clone https://github.com/RoshihOPM/primarykit.git
-cd primarykit
+git clone https://github.com/RoshihOPM/primarykit.git primarykit-dev
+cd primarykit-dev
 cp .env.example .env
 uv sync --locked
 docker compose up -d db
-uv run python manage.py makemigrations users organizations audit storage catalog inventory orders sales payments
+# Список labels всех модулей с client-owned миграциями берётся из manifest-ов:
+uv run python -m apps.core.migration_plan
+uv run python manage.py makemigrations $(uv run python -m apps.core.migration_plan)
 uv run python manage.py migrate
 uv run python manage.py runserver
 ```
 
+Не перечисляйте labels вручную: в каталоге 23 модуля с client-owned моделями, и список меняется. `tasks` в него не входит — его миграции (`migration_policy="bundled"`) уже лежат в репозитории и применяются обычным `migrate`. В PowerShell сначала сохраните вывод `migration_plan` в переменную и передайте labels через пробел.
+
 **Исходный репозиторий — конструктор.** Готовый backend не содержит runtime-зависимости от PrimaryKit; его исходники, зависимости и бизнес-правила принадлежат отдельному продукту. См. [правила независимости](independent-projects.md) и [doctor](doctor.md).
 
- Миграции его business apps намеренно не коммитятся: для разработки они генерируются локально. В клиентском проекте после первого создания и деплоя **никогда не удаляйте и не пересоздавайте миграции без плана**.
+Миграции модулей с политикой `client` в каталоге намеренно не коммитятся: для разработки они генерируются локально (исключение — bundled-история `tasks`). В клиентском проекте после первого создания и деплоя **никогда не удаляйте и не пересоздавайте миграции без плана**.
 
 ```bash
 uv run ruff check .
@@ -79,10 +103,10 @@ uv run pytest
 В созданном ранее проекте:
 
 ```bash
-python manage.py install_kit_module orders --source ../primarykit --dry-run
-python manage.py install_kit_module orders --source ../primarykit
-python manage.py makemigrations orders
-python manage.py migrate
+uv run python manage.py install_kit_module orders --source ../primarykit --dry-run
+uv run python manage.py install_kit_module orders --source ../primarykit
+uv run python manage.py makemigrations orders
+uv run python manage.py migrate
 ```
 
 Или скопировать `apps/orders/` вручную: Django автоматически обнаружит его `manifest.py` и URLs при следующем запуске. Базовые Core/Users/Notifications должны уже быть. Команда не скачивает пакеты, не обновляет исходные папки, не выполняет миграции и не деплоит сервисы.
@@ -104,8 +128,9 @@ python manage.py migrate
 - `Required module ... is missing`: нарушены обязательные зависимости `manifest.py`.
 - Неверная схема Catalog/Inventory: пересмотрите MODE **до создания таблиц**, а на проде — спланируйте миграцию.
 - API отвечает 401: отсутствует JWT / учётная запись не прошла правила верификации.
+- Регистрация отвечает 403, `No installed app with label`, `ModuleNotFoundError: No module named 'django'`, занятый порт 5432, падающий клиентский CI: см. [частые проблемы](troubleshooting.md).
 - API отвечает 404 на чужой объект: ожидаемое поведение защиты от IDOR.
 - PostgreSQL не доступен: проверьте `docker compose ps` и `DATABASE_URL`.
 - S3 не доступен: проверьте конфигурацию Storage отдельно, Statistics/Orders от S3 не зависят.
 
-Продолжение: [каталог модулей](modules.md) · [пишем свой модуль](module-development.md) · [продакшен](deployment.md).
+Продолжение: [частые проблемы](troubleshooting.md) · [каталог модулей](modules.md) · [пишем свой модуль](module-development.md) · [продакшен](deployment.md).
