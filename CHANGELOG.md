@@ -26,7 +26,7 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 - Module upgrade apply modes verify source module bytes against the committed `HEAD` blobs: git-ignored or end-of-line-filtered files in the source checkout are refused instead of being copied and fingerprinted.
 
 ### Changed
-- Django 6.1.3 (security fixes), pytest 9.2.0, ruff 0.17.5.
+- Django 6.1.4 and sqlparse 0.6.1 (security fixes), pytest 9.2.0, ruff 0.17.5.
 
 - Initial measured 75% aggregate commerce-test coverage gate (Orders, Sales, Payments), locked production dependency audit and focused Ruff security checks.
 - Updated RU/EN project status and maintainer runbook with verified `main` ruleset and CI runs (2026-10-22); historical rights review remains open.
@@ -56,7 +56,7 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 - Исправлено: входящие вебхуки обрабатывают одинаковые подписанные байты не более одного раза, даже с другим `X-Webhook-Delivery`.
 - Исправлено: `install_kit_module` следует правилам генератора (проверка манифестов ядром клиента, отказ от symlink, только `bundled`-миграции, `module_migration_policies`).
 - Исправлено: сгенерированные клиенты получают собственный CI-workflow вместо урезанной копии исходного; добавлены PostgreSQL-тесты конкурентности standalone Inventory.
-- Django 6.1.3 (исправления безопасности), pytest 9.2.0, ruff 0.17.5.
+- Django 6.1.4 и sqlparse 0.6.1 (исправления безопасности), pytest 9.2.0, ruff 0.17.5.
 - Лицензия MIT, двуязычные SECURITY/CONTRIBUTING/Code of Conduct.
 - GitHub-шаблоны, CODEOWNERS и Dependabot.
 - Инструкция по защите main и аудиту Git-истории.
