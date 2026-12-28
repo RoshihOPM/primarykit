@@ -27,10 +27,14 @@ def search_queryset(
         raise TypeError("queryset must be an authorized Django QuerySet")
     if not isinstance(scope_filters, Mapping) or not scope_filters:
         raise ValueError("A nonempty server-authorized scope_filters mapping is required")
-    if any(not isinstance(key, str) or not key for key in scope_filters):
+    if any(
+        not isinstance(key, str) or not key or "__" in key or value is None
+        for key, value in scope_filters.items()
+    ):
+        # None would silently become IS NULL and "__" would smuggle in a lookup or a join.
         raise ValueError("Invalid server scope filter")
-    if not isinstance(text, str) or not (1 <= len(text.strip()) <= 200):
-        raise ValueError("Search text must be 1-200 characters")
+    if not isinstance(text, str) or not (1 <= len(text.strip()) <= 200) or "\x00" in text:
+        raise ValueError("Search text must be 1-200 characters without NUL")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("Result limit must be between 1 and 100")
     if (
@@ -59,8 +63,11 @@ def search_queryset(
 
     vector = reduce(lambda a, b: a + b, (SearchVector(name, config="simple") for name in fields))
     query = SearchQuery(text.strip(), config="simple", search_type="websearch")
+    # Match with @@; ts_rank is nonzero for non-matching rows and ignores negation,
+    # so it may only order rows that already matched.
     return (
-        scoped.annotate(_primarykit_rank=SearchRank(vector, query))
-        .filter(_primarykit_rank__gt=0)
+        scoped.annotate(_primarykit_vector=vector)
+        .filter(_primarykit_vector=query)
+        .annotate(_primarykit_rank=SearchRank(vector, query))
         .order_by("-_primarykit_rank", "pk")[:limit]
     )

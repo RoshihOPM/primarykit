@@ -8,13 +8,19 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _MAX_REQUEST = 65536
 _MAX_RESPONSE = 1048576
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _RETRYABLE = frozenset({429, 502, 503, 504})
 _KEY = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
+_READ_CHUNK = 65536
+_clock = time.monotonic
+
+
+def _unsafe_path_chars(value):
+    return any(c < " " or c in "\\\x7f" for c in value)
 
 
 class ProviderTransportError(RuntimeError):
@@ -35,7 +41,8 @@ def _open(request, timeout):
 @dataclass(frozen=True)
 class ProviderResponse:
     status: int
-    body: bytes
+    # Provider bodies can carry credentials or PII; keep them out of logs and tracebacks.
+    body: bytes = field(repr=False)
 
     def json(self):
         return json.loads(self.body.decode("utf-8"))
@@ -109,12 +116,17 @@ class ProviderClient:
             raise ValueError("Unsupported HTTP method")
         if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
             raise ValueError("Path must be relative to the trusted provider origin")
+        if " " in path or _unsafe_path_chars(path):
+            raise ValueError("Path cannot contain backslashes, spaces or control characters")
         parsed = urllib.parse.urlsplit(path)
+        # Providers and proxies decode %2e%2e, %2f and %5c before routing.
+        decoded = urllib.parse.unquote(parsed.path)
         if (
             parsed.scheme
             or parsed.netloc
             or parsed.fragment
-            or any(segment in {".", ".."} for segment in parsed.path.split("/"))
+            or _unsafe_path_chars(decoded)
+            or any(segment in {".", ".."} for segment in decoded.split("/"))
         ):
             raise ValueError("Path cannot escape the configured HTTPS origin")
         if payload is not None and method in _SAFE_METHODS:
@@ -151,19 +163,19 @@ class ProviderClient:
         url = self.base_url + path
         for attempt in range(attempts):
             request = urllib.request.Request(url, data=body, headers=provided, method=method)
+            deadline = _clock() + self.timeout
             try:
-                with _open(request, self.timeout) as response:
-                    content = response.read(self.max_response_bytes + 1)
+                try:
+                    response = _open(request, self.timeout)
                     status = response.status
-            except urllib.error.HTTPError as exc:
-                status = exc.code
-                content = exc.read(self.max_response_bytes + 1)
-            except (
-                urllib.error.URLError,
-                TimeoutError,
-                ConnectionError,
-                http.client.HTTPException,
-            ) as exc:
+                except urllib.error.HTTPError as exc:
+                    # An error status still has a socket-backed body: read it under the
+                    # same guard as a success body, and close it.
+                    response, status = exc, exc.code
+                with response:
+                    content = self._read(response, deadline)
+            except (OSError, http.client.HTTPException) as exc:
+                # OSError covers URLError, timeouts, resets and ssl.SSLError mid-read.
                 if attempt + 1 < attempts:
                     time.sleep(min(0.25 * 2**attempt, 1.0))
                     continue
@@ -175,3 +187,20 @@ class ProviderClient:
                 continue
             return ProviderResponse(status=status, body=content)
         raise ProviderTransportError("Provider retries exhausted")
+
+    def _read(self, response, deadline):
+        """Read at most max_response_bytes + 1 bytes before the attempt deadline."""
+        # read1 returns after one socket read, so the deadline is rechecked between
+        # reads; a plain read(n) would block until n bytes or EOF.
+        read = getattr(response, "read1", response.read)
+        chunks = []
+        remaining = self.max_response_bytes + 1
+        while remaining > 0:
+            if _clock() >= deadline:
+                raise TimeoutError("Provider response deadline exceeded")
+            chunk = read(min(remaining, _READ_CHUNK))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)

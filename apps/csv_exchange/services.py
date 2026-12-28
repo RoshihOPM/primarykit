@@ -6,11 +6,32 @@ The caller must authorize the dataset and commit validated rows transactionally.
 
 import csv
 import io
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from rest_framework.exceptions import ValidationError as DRFValidationError
 
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_ROWS = 1000
 _MAX_CELL_CHARS = 32768
+# ASCII and fullwidth formula triggers; Unicode whitespace, control characters, BOM
+# and zero-width characters that a spreadsheet may skip in front of them.
+_FORMULA = "=+\\-@\uff1d\uff0b\uff0d\uff20"
+_SKIPPED = "\\s\x00-\x1f\x7f\ufeff\u200b-\u200d\u2060"
+_LEADING_FORMULA = re.compile(f"[{_SKIPPED}]*[{_FORMULA}]")
+# A ';'-locale spreadsheet, or a paste, starts a new cell after these characters.
+_EMBEDDED_FORMULA = re.compile(f"([;\t\r\n])(?=[{_SKIPPED}]*[{_FORMULA}])")
+# Row validators legitimately signal bad cells with these (Decimal, int, dict/list
+# lookups, Django/DRF validators). Anything else is a programming error.
+_ROW_ERRORS = (
+    ValueError,
+    TypeError,
+    ArithmeticError,
+    LookupError,
+    DjangoValidationError,
+    DRFValidationError,
+)
 
 
 class CsvValidationError(ValueError):
@@ -28,15 +49,25 @@ def _columns(columns: tuple[str, ...]) -> None:
         raise CsvValidationError("Provide 1-64 unique named columns")
 
 
-def _formula_safe(value: object) -> str:
+def _cell(value: object) -> str:
     text = "" if value is None else str(value)
     # Excel can treat leading spaces and control characters as formula prefixes.
     # Force text for untrusted cells; client must accept that negative numbers
     # will also be serialized as explicit text.
-    stripped = text.lstrip(" \t\r\n")
-    if stripped.startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
-        return "'" + text
-    return text
+    # A formula after an embedded ';', tab or line break is neutralized in place:
+    # quoting alone does not stop a ';'-locale import from splitting the cell.
+    safe, embedded = _EMBEDDED_FORMULA.subn(r"\1'", text)
+    if _LEADING_FORMULA.match(text) or text.startswith(("\t", "\r", "\n")):
+        safe = "'" + safe
+    # Same minimal quoting as csv.writer, plus forced quotes around neutralized cells.
+    if embedded or any(c in safe for c in ',"\r\n'):
+        return '"' + safe.replace('"', '""') + '"'
+    return safe
+
+
+def _line(values: Iterable[object]) -> str:
+    # A lone empty field is quoted so the row is not read back as a blank line.
+    return (",".join(_cell(value) for value in values) or '""') + "\r\n"
 
 
 def export_csv(
@@ -49,23 +80,13 @@ def export_csv(
     _columns(columns)
     if not isinstance(max_rows, int) or isinstance(max_rows, bool) or not 1 <= max_rows <= 100000:
         raise ValueError("max_rows must be between 1 and 100000")
-    output = io.StringIO(newline="")
-    writer = csv.writer(output, lineterminator="\r\n")
-
-    def emit(items):
-        writer.writerow(items)
-        result = output.getvalue()
-        output.seek(0)
-        output.truncate(0)
-        return result
-
-    yield emit(_formula_safe(c) for c in columns)
+    yield _line(columns)
     for i, row in enumerate(rows):
         if i >= max_rows:
             raise CsvValidationError("Export row limit exceeded")
         if not isinstance(row, Mapping) or any(c not in row for c in columns):
             raise CsvValidationError("Row is missing an allowed column")
-        yield emit(_formula_safe(row[c]) for c in columns)
+        yield _line(row[c] for c in columns)
 
 
 def validate_csv[T](
@@ -123,9 +144,14 @@ def validate_csv[T](
             row = dict(zip(header, fields, strict=True))
             try:
                 results.append(validate_row(row) if validate_row else row)
-            except (ValueError, TypeError) as exc:
-                # Validation callbacks must not disclose the actual cell content.
-                raise CsvValidationError(f"CSV row {index} failed validation") from exc
+                rejected = False
+            except _ROW_ERRORS:
+                rejected = True
+            if rejected:
+                # Validation callbacks must not disclose the actual cell content. Raised
+                # outside the handler so the callback's exception, whose message usually
+                # quotes the cell, is neither __cause__ nor __context__ of this error.
+                raise CsvValidationError(f"CSV row {index} failed validation")
     except csv.Error as exc:
         raise CsvValidationError("Malformed CSV quoting") from exc
     return results

@@ -165,6 +165,10 @@ def mark_read(*, actor, dialogue_id, sequence):
 
 def get_message_attachment(*, actor, dialogue_id, message_id):
     dialogue = get_dialogue(actor=actor, dialogue_id=dialogue_id)
+    try:
+        message_id = message_id if isinstance(message_id, UUID) else UUID(str(message_id))
+    except ValueError as exc:
+        raise NotFound() from exc
     message = Message.objects.filter(
         pk=message_id,
         dialogue=dialogue,

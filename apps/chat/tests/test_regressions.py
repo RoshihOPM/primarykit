@@ -2,10 +2,17 @@
 
 import pytest
 from django.test import override_settings
+from django.urls import reverse
 from rest_framework.exceptions import NotFound
+from rest_framework.test import APIClient
 
 from apps.chat.models import Dialogue, Message
-from apps.chat.services import create_dialogue, mark_read, send_message
+from apps.chat.services import (
+    create_dialogue,
+    get_message_attachment,
+    mark_read,
+    send_message,
+)
 from apps.users.models import User
 
 pytestmark = pytest.mark.django_db
@@ -50,3 +57,20 @@ def test_direct_service_does_not_allow_unrelated_user_to_mark_messages_read():
     conversation.refresh_from_db()
     assert conversation.low_read_sequence == 0
     assert conversation.high_read_sequence == 0
+
+
+@pytest.mark.parametrize(
+    "message_id", ["not-a-uuid", "123", "00000000-0000-0000-0000-00000000000g"]
+)
+def test_malformed_attachment_message_id_is_not_found(message_id):
+    alice = participant("chat-att-alice@example.test")
+    bob = participant("chat-att-bob@example.test")
+    conversation = create_dialogue(actor=alice, recipient_id=bob.pk)
+
+    with pytest.raises(NotFound):
+        get_message_attachment(actor=alice, dialogue_id=conversation.pk, message_id=message_id)
+
+    api = APIClient()
+    api.force_authenticate(alice)
+    url = reverse("chat-attachment", kwargs={"pk": conversation.pk, "message_id": message_id})
+    assert api.get(url).status_code == 404

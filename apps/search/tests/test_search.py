@@ -19,6 +19,9 @@ def _search(queryset, **options):
     "kwargs",
     [
         {"scope_filters": {}},
+        {"scope_filters": {"email": None}},
+        {"scope_filters": {"email__isnull": True}},
+        {"text": "nee\x00dle"},
         {"text": ""},
         {"text": "x" * 201},
         {"fields": ("password", "email__contains")},
@@ -62,3 +65,46 @@ def test_search_respects_authorized_querysets_and_owner_scope():
     assert [user.pk for user in found] == [owner.pk]
     found = list(_search(User.objects.filter(pk=other.pk)))
     assert found == []
+
+
+_ROWS = ("red bicycle", "red car", "blue boat", "needle")
+
+
+def _search_rows(text):
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL-only integration")
+    for index, name in enumerate(_ROWS):
+        User.objects.create_user(
+            email=f"fts-{index}@example.test",
+            password="test-password",
+            first_name=name,
+            last_name="fts-scope",
+        )
+    found = search_queryset(
+        User.objects.all(),
+        scope_filters={"last_name": "fts-scope"},
+        text=text,
+        fields=("first_name",),
+    )
+    return [user.first_name for user in found]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("red bicycle", ["red bicycle"]),
+        ("bicycle red", ["red bicycle"]),
+        ('"red bicycle"', ["red bicycle"]),
+        ('"bicycle red"', []),
+        ("red", ["red bicycle", "red car"]),
+        ("red -car", ["red bicycle"]),
+        ("-red", ["blue boat", "needle"]),
+        ("red or blue", ["red bicycle", "red car", "blue boat"]),
+        ("absent", []),
+        ("red absent", []),
+        ("!!!", []),
+    ],
+)
+def test_only_real_full_text_matches_are_returned(text, expected):
+    assert sorted(_search_rows(text)) == sorted(expected)
