@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrimaryKit — a Django backend you fully own</title>
+<meta name="description" content="PrimaryKit is a copy-based Django REST API project generator and portable module catalog. Pick modules, generate a standalone backend, own the code.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0b0d'/%3E%3Cpath d='M9 24V8h8a5 5 0 0 1 0 10h-4' fill='none' stroke='%23d7f25a' stroke-width='3' stroke-linecap='square'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #0a0b0d;
+  --surface: #101216;
+  --surface-2: #15181d;
+  --line: rgba(255, 255, 255, .09);
+  --line-strong: rgba(255, 255, 255, .16);
+  --text: #edece7;
+  --muted: #8d919b;
+  --dim: #5d616b;
+  --accent: #d7f25a;
+  --accent-ink: #131706;
+  --blue: #8fb6ff;
+  --orange: #f2a66f;
+  --sans: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --wrap: 1180px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+body::before {
+  content: ""; position: fixed; inset: 0 0 auto 0; height: 620px; pointer-events: none; z-index: -1;
+  background: radial-gradient(60% 100% at 78% 0%, rgba(215, 242, 90, .10), transparent 70%);
+}
+a { color: inherit; text-decoration: none; }
+code, pre, .mono { font-family: var(--mono); }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
+section { padding: 96px 0; border-top: 1px solid var(--line); scroll-margin-top: 64px; }
+h1, h2, h3 { margin: 0; font-weight: 500; letter-spacing: -.02em; text-wrap: balance; }
+h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.12; }
+p { margin: 0; text-wrap: pretty; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.eyebrow b { color: var(--accent); font-weight: 500; }
+.lead { color: var(--muted); font-size: 18px; max-width: 56ch; }
+.sec-head { display: grid; gap: 16px; margin-bottom: 48px; max-width: 720px; }
+
+/* nav */
+.nav-shell { position: sticky; top: 14px; z-index: 20; padding: 0 16px; }
+nav {
+  max-width: 940px; margin: 14px auto 0; display: flex; align-items: center; gap: 20px;
+  padding: 8px 8px 8px 18px; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: rgba(14, 16, 19, .82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; }
+.brand svg { width: 22px; height: 22px; }
+.nav-links { display: flex; gap: 22px; margin: 0 auto; font-size: 14px; color: var(--muted); }
+.nav-links a:hover { color: var(--text); }
+.lang { display: flex; border: 1px solid var(--line-strong); border-radius: 999px; padding: 2px; }
+.lang button {
+  font: 500 12px/1 var(--mono); color: var(--muted); background: none; border: 0; cursor: pointer;
+  padding: 7px 10px; border-radius: 999px;
+}
+.lang button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 18px; border-radius: 999px;
+  font: 500 14px/1 var(--sans); border: 1px solid transparent; cursor: pointer; white-space: nowrap;
+}
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: #e4fb72; }
+.btn-ghost { border-color: var(--line-strong); color: var(--text); background: transparent; }
+.btn-ghost:hover { background: var(--surface-2); }
+nav .btn { height: 36px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* hero */
+.hero { padding: 88px 0 96px; border-top: 0; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; align-items: center; }
+.hero h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1.04; margin: 22px 0 22px; }
+.hero h1 em { font-style: normal; color: var(--accent); }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.status-note { margin-top: 26px; font: 400 12.5px/1.5 var(--mono); color: var(--dim); max-width: 52ch; }
+.status-note i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); margin-right: 8px; }
+
+.window { border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); overflow: hidden; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .8); min-width: 0; }
+.tabs { display: flex; gap: 2px; padding: 8px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs button {
+  font: 400 13px/1 var(--mono); color: var(--dim); background: none; border: 0; cursor: pointer;
+  padding: 12px 14px; border-bottom: 2px solid transparent; white-space: nowrap;
+}
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.panel { display: none; }
+.panel.on { display: block; }
+pre { margin: 0; padding: 22px 22px 26px; font-size: 13px; line-height: 1.75; overflow-x: auto; color: #c9ccd3; min-height: 330px; tab-size: 4; }
+.c { color: var(--dim); } .k { color: var(--blue); } .s { color: var(--orange); } .a { color: var(--accent); } .p { color: var(--dim); user-select: none; }
+.panel-note { padding: 14px 22px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+
+/* stats */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+.stat { padding: 30px 24px; border-left: 1px solid var(--line); }
+.stat:first-child { border-left: 0; padding-left: 0; }
+.stat strong { display: block; font: 500 34px/1 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.stat span { display: block; margin-top: 10px; color: var(--muted); font-size: 14px; }
+
+/* steps */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.step { background: var(--bg); padding: 30px 28px 34px; display: grid; gap: 12px; align-content: start; }
+.num { font: 500 12px/1 var(--mono); color: var(--accent); letter-spacing: .1em; }
+.step h3, .card h3 { font-size: 19px; letter-spacing: -.01em; }
+.step p, .card p { color: var(--muted); font-size: 15px; }
+.step code, .card code, .lead code, li code { font-size: .88em; color: var(--text); background: var(--surface-2); padding: 1px 6px; border-radius: 5px; }
+
+/* modules */
+.groups { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.group { border: 1px solid var(--line); border-radius: 14px; padding: 22px; background: var(--surface); display: grid; gap: 14px; align-content: start; }
+.group header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.group h3 { font-size: 16px; }
+.group small { font: 400 12px/1 var(--mono); color: var(--dim); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { font: 400 12.5px/1 var(--mono); padding: 7px 9px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--line); color: #cfd2d8; }
+.group.base { border-color: rgba(215, 242, 90, .35); }
+.group.base .chips span { color: var(--accent); border-color: rgba(215, 242, 90, .25); }
+.foot-note { margin-top: 22px; color: var(--dim); font-size: 14px; max-width: 80ch; }
+
+/* architecture */
+.arch { display: grid; gap: 0; justify-items: center; }
+.arch-row { width: 100%; display: grid; gap: 12px; }
+.arch-row.three { grid-template-columns: repeat(3, 1fr); }
+.node { border: 1px solid var(--line-strong); border-radius: 12px; padding: 16px 18px; background: var(--surface); }
+.node b { display: block; font-weight: 500; font-size: 15px; }
+.node span { display: block; margin-top: 4px; font: 400 12.5px/1.5 var(--mono); color: var(--muted); }
+.node.you { max-width: 360px; width: 100%; text-align: center; border-style: dashed; background: transparent; }
+.flow { font: 400 12px/1 var(--mono); color: var(--dim); padding: 14px 0; display: grid; justify-items: center; gap: 6px; }
+.flow::before, .flow::after { content: ""; width: 1px; height: 14px; background: var(--line-strong); }
+.project { width: 100%; border: 1px solid rgba(215, 242, 90, .35); border-radius: 16px; padding: 22px; background: linear-gradient(180deg, rgba(215, 242, 90, .05), transparent 40%); }
+.project > .eyebrow { margin-bottom: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.layers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+
+/* principles */
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.card { background: var(--bg); padding: 28px; display: grid; gap: 12px; align-content: start; }
+
+/* limits */
+.limits { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: 56px; align-items: start; }
+.limits ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.limits li { padding: 16px 0 16px 28px; border-bottom: 1px solid var(--line); color: var(--muted); position: relative; font-size: 15px; }
+.limits li::before { content: "—"; position: absolute; left: 0; color: var(--orange); }
+.limits li b { color: var(--text); font-weight: 500; }
+
+/* start */
+.start { text-align: center; }
+.start .sec-head { margin-inline: auto; justify-items: center; }
+.cmd {
+  display: flex; align-items: center; gap: 14px; margin: 0 auto; max-width: 620px; text-align: left;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); padding: 6px 6px 6px 18px;
+}
+.cmd code { flex: 1; overflow-x: auto; white-space: nowrap; font-size: 13.5px; padding: 10px 0; scrollbar-width: none; }
+.cmd code::before { content: "$ "; color: var(--dim); }
+.cmd button { flex: none; }
+.start .cta { justify-content: center; }
+
+footer { border-top: 1px solid var(--line); padding: 56px 0 40px; color: var(--muted); font-size: 14px; }
+.foot-grid { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 32px; }
+.foot-grid h4 { margin: 0 0 14px; font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.foot-grid a { display: block; padding: 5px 0; }
+.foot-grid a:hover { color: var(--text); }
+.legal { margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--line); font: 400 12px/1.6 var(--mono); color: var(--dim); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+@media (max-width: 960px) {
+  section { padding: 72px 0; }
+  .hero { padding-top: 56px; }
+  .hero-grid, .limits { grid-template-columns: 1fr; gap: 40px; }
+  .nav-links { display: none; }
+  nav { justify-content: space-between; }
+  .groups, .cards, .steps { grid-template-columns: 1fr 1fr; }
+  .layers { grid-template-columns: 1fr 1fr; }
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat:nth-child(3) { border-left: 0; padding-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .foot-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 620px) {
+  .wrap { padding: 0 16px; }
+  .groups, .cards, .steps, .arch-row.three, .layers { grid-template-columns: 1fr; }
+  nav .btn span.long { display: none; }
+  pre { font-size: 12px; padding: 18px 16px 22px; min-height: 0; }
+  .lead { font-size: 16.5px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<div class="nav-shell">
+  <nav aria-label="Main">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#15181d"/><path d="M9 24V8h8a5 5 0 0 1 0 10h-4" fill="none" stroke="#d7f25a" stroke-width="3" stroke-linecap="square"/></svg>
+      PrimaryKit
+    </a>
+    <div class="nav-links">
+      <a href="#how" data-ru="Как это работает">How it works</a>
+      <a href="#modules" data-ru="Модули">Modules</a>
+      <a href="#architecture" data-ru="Архитектура">Architecture</a>
+      <a href="#limits" data-ru="Ограничения">Limits</a>
+    </div>
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="ru" aria-pressed="false">RU</button>
+    </div>
+    <a class="btn btn-primary" href="https://github.com/RoshihOPM/primarykit">GitHub</a>
+  </nav>
+</div>
+
+<main id="top">
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="eyebrow"><b>/</b> <span data-ru="Генератор Django-проектов">Django project generator</span></p>
+      <h1 data-ru="Django-бэкенд, который <em>целиком ваш</em>.">A Django backend you <em>fully own</em>.</h1>
+      <p class="lead" data-ru="Выберите модули, сгенерируйте самостоятельный REST API и удалите исходники кита. Код, миграции, данные и релизы остаются в вашем репозитории.">Pick modules, generate a standalone REST API, then delete the kit checkout. The code, migrations, data and releases stay in your repository.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#start" data-ru="Быстрый старт">Quick start</a>
+        <a class="btn btn-ghost" href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/README.md" data-ru="Документация" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/README.md">Documentation</a>
+      </div>
+      <p class="status-note"><i></i><span data-ru="Пре-релиз 0.1.0 alpha. Модули — отправные точки, а не сертифицированные production-решения.">Pre-release 0.1.0 alpha. Modules are starting points, not certified production solutions.</span></p>
+    </div>
+
+    <div class="window">
+      <div class="tabs" role="tablist" aria-label="Examples">
+        <button role="tab" aria-selected="true" data-tab="gen" data-ru="генерация">generate</button>
+        <button role="tab" aria-selected="false" data-tab="man">manifest.py</button>
+        <button role="tab" aria-selected="false" data-tab="doc">doctor</button>
+        <button role="tab" aria-selected="false" data-tab="upg" data-ru="обновление">upgrade</button>
+      </div>
+      <div class="panel on" data-panel="gen">
+<pre><span class="p">$ </span>uv run python scripts/new_project.py ../shop-api \
+    <span class="a">--name</span> shop-api \
+    <span class="a">--apps</span> catalog inventory orders sales payments \
+    <span class="a">--git-init</span>
+
+<span class="p">$ </span>cd ../shop-api
+<span class="p">$ </span>cp .env.example .env
+<span class="p">$ </span>docker compose up -d db
+<span class="p">$ </span>uv run python manage.py makemigrations users catalog \
+    inventory orders sales payments
+<span class="p">$ </span>uv run python manage.py migrate
+<span class="p">$ </span>uv run python manage.py runserver</pre>
+        <p class="panel-note" data-ru="Зависимости модулей разрешаются автоматически. Миграции создаёте и коммитите вы.">Module dependencies are resolved for you. You generate and commit the migrations.</p>
+      </div>
+      <div class="panel" data-panel="man">
+<pre><span class="c"># apps/inventory/manifest.py</span>
+<span class="k">from</span> apps.core.module_registry <span class="k">import</span> Module, Route
+
+MODULE = Module(
+    name=<span class="s">"inventory"</span>,
+    requires=(<span class="s">"users"</span>,),
+    optional=(<span class="s">"catalog"</span>, <span class="s">"organizations"</span>, <span class="s">"audit"</span>),
+    routes=(
+        Route(<span class="s">"api/v1/inventory/"</span>, mode=<span class="s">"standalone"</span>),
+        Route(
+            <span class="s">"api/v1/organizations/&lt;uuid:org_id&gt;/inventory/"</span>,
+            requires=(<span class="s">"catalog"</span>, <span class="s">"organizations"</span>),
+            mode=<span class="s">"tenant"</span>,
+        ),
+    ),
+    priority=<span class="a">60</span>,
+    migration_policy=<span class="s">"client"</span>,
+)</pre>
+        <p class="panel-note" data-ru="Модуль описывает себя сам: зависимости, маршруты, политика миграций. Ручной правки INSTALLED_APPS нет.">A module describes itself: dependencies, routes, migration policy. No manual INSTALLED_APPS edits.</p>
+      </div>
+      <div class="panel" data-panel="doc">
+<pre><span class="c"># inside a generated backend, no kit checkout needed</span>
+<span class="p">$ </span>python -m apps.core.doctor <span class="a">--strict</span>
+
+Modules: catalog, core, inventory, notifications,
+         orders, payments, sales, users
+<span class="a">Project checks passed.</span></pre>
+        <p class="panel-note" data-ru="Статическая проверка без запуска Django и без сети: манифесты, зависимости, маршруты, границы модулей.">A static preflight with no Django startup and no network: manifests, dependencies, routes, module boundaries.</p>
+      </div>
+      <div class="panel" data-panel="upg">
+<pre><span class="c"># read-only report: nothing is written</span>
+<span class="p">$ </span>uv run python scripts/module_upgrade.py \
+    <span class="a">--source</span> ../primarykit <span class="a">--project</span> . \
+    <span class="a">--three-way-plan</span>
+
+<span class="c"># opt-in merge of non-contract code in a clean branch</span>
+<span class="p">$ </span>uv run python scripts/module_upgrade.py \
+    <span class="a">--source</span> ../primarykit <span class="a">--project</span> . \
+    <span class="a">--apply-three-way</span>
+
+<span class="c"># record contract changes a human already reviewed</span>
+<span class="p">$ </span>uv run python scripts/module_upgrade.py \
+    <span class="a">--source</span> ../primarykit <span class="a">--project</span> . \
+    <span class="a">--apply-three-way --accept-reviewed</span> orders</pre>
+        <p class="panel-note" data-ru="Автоматических обновлений нет. Контрактные файлы и миграции инструмент не перезаписывает никогда.">There are no automatic updates. The tool never overwrites contract files or migrations.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="stats" style="margin-top:72px">
+      <div class="stat"><strong>38</strong><span data-ru="модулей в каталоге">modules in the catalog</span></div>
+      <div class="stat"><strong>0</strong><span data-ru="зависимостей от кита в рантайме">runtime dependencies on the kit</span></div>
+      <div class="stat"><strong>3</strong><span data-ru="базовых модуля, остальные по выбору">baseline modules, the rest opt-in</span></div>
+      <div class="stat"><strong>MIT</strong><span data-ru="лицензия исходников">source license</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow"><b>01</b> <span data-ru="Как это работает">How it works</span></p>
+      <h2 data-ru="Копия, а не зависимость.">A copy, not a dependency.</h2>
+      <p class="lead" data-ru="PrimaryKit не работает внутри вашего приложения. Он один раз собирает проект и уходит с дороги.">PrimaryKit does not run inside your application. It assembles the project once and gets out of the way.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><span class="num">STEP 1</span><h3 data-ru="Выберите модули">Pick modules</h3><p data-ru="Назовите нужные приложения. Реестр читает <code>manifest.py</code> каждого модуля и добавляет обязательные зависимости.">Name the apps you need. The registry reads each module's <code>manifest.py</code> and adds required dependencies.</p></div>
+      <div class="step"><span class="num">STEP 2</span><h3 data-ru="Сгенерируйте проект">Generate the project</h3><p data-ru="<code>scripts/new_project.py</code> копирует исходники в новый репозиторий и записывает происхождение каждого модуля в <code>primarykit-origin.json</code>."><code>scripts/new_project.py</code> copies the source into a new repository and records each module's provenance in <code>primarykit-origin.json</code>.</p></div>
+      <div class="step"><span class="num">STEP 3</span><h3 data-ru="Владейте результатом">Own the result</h3><p data-ru="Создайте свои миграции, напишите бизнес-логику, деплойте как удобно. Проект собирается и работает после удаления кита.">Create your own migrations, write the business rules, deploy your way. The project builds and runs after the kit is deleted.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="modules">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow"><b>02</b> <span data-ru="Каталог">Catalog</span></p>
+      <h2 data-ru="38 модулей, которые подключаются по одному.">38 modules, added one at a time.</h2>
+      <p class="lead" data-ru="Три базовых модуля есть в каждом проекте. Остальные 35 выбираете вы.">Three baseline modules ship in every project. You choose from the other 35.</p>
+    </div>
+    <div class="groups">
+      <div class="group base"><header><h3 data-ru="Основа">Foundation</h3><small data-ru="всегда">always</small></header><div class="chips"><span>core</span><span>users</span><span>notifications</span></div></div>
+      <div class="group"><header><h3 data-ru="Доступ и права">Identity and permissions</h3><small>4</small></header><div class="chips"><span>organizations</span><span>rbac</span><span>audit</span><span>api_keys</span></div></div>
+      <div class="group"><header><h3 data-ru="API и эксплуатация">API and operations</h3><small>7</small></header><div class="chips"><span>feature_flags</span><span>search</span><span>csv_exchange</span><span>idempotency</span><span>http_integrations</span><span>observability</span><span>usage_quotas</span></div></div>
+      <div class="group"><header><h3 data-ru="Фоновые задачи и интеграции">Async and integrations</h3><small>6</small></header><div class="chips"><span>tasks</span><span>outbox</span><span>webhooks</span><span>cache</span><span>rate_limit</span><span>celery_tasks</span></div></div>
+      <div class="group"><header><h3 data-ru="Бизнес-примеры">Business examples</h3><small>7</small></header><div class="chips"><span>storage</span><span>catalog</span><span>inventory</span><span>statistics</span><span>orders</span><span>sales</span><span>payments</span></div></div>
+      <div class="group"><header><h3 data-ru="CRM">CRM building blocks</h3><small>5</small></header><div class="chips"><span>kanban</span><span>leads</span><span>contacts</span><span>deals</span><span>crm_pipeline</span></div></div>
+      <div class="group"><header><h3 data-ru="Сообщения">Messaging</h3><small>2</small></header><div class="chips"><span>chat</span><span>realtime</span></div></div>
+      <div class="group"><header><h3 data-ru="Объявления">Classified ads</h3><small>2</small></header><div class="chips"><span>listings</span><span>favorites</span></div></div>
+      <div class="group"><header><h3 data-ru="Состояния и приватность">State and privacy</h3><small>2</small></header><div class="chips"><span>workflows</span><span>privacy</span></div></div>
+    </div>
+    <p class="foot-note" data-ru="Точные зависимости, маршруты и ограничения совместимости — в каталоге модулей в документации.">Exact requirements, routes and compatibility constraints are in the module catalog in the documentation.</p>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow"><b>03</b> <span data-ru="Архитектура">Architecture</span></p>
+      <h2 data-ru="Что остаётся в ките, а что уезжает к вам.">What stays in the kit and what moves to you.</h2>
+    </div>
+    <div class="arch">
+      <div class="node you"><b data-ru="Вы">You</b><span data-ru="выбираете модули">choose modules</span></div>
+      <div class="flow" data-ru="запуск один раз">runs once</div>
+      <div class="arch-row three">
+        <div class="node"><b data-ru="Генератор">Generator</b><span>scripts/new_project.py</span></div>
+        <div class="node"><b data-ru="Реестр модулей">Module registry</b><span>apps/&lt;module&gt;/manifest.py</span></div>
+        <div class="node"><b data-ru="Каталог исходников">Source catalog</b><span>apps/ · 38</span></div>
+      </div>
+      <div class="flow" data-ru="копирует исходники">copies source</div>
+      <div class="project">
+        <p class="eyebrow"><span><b>/</b> <span data-ru="Ваш репозиторий">Your repository</span></span><span data-ru="кит больше не нужен">kit no longer needed</span></p>
+        <div class="layers">
+          <div class="node"><b data-ru="Основа">Foundation</b><span>core · users · notifications</span></div>
+          <div class="node"><b data-ru="Доступ">Access</b><span>organizations · rbac · audit · api_keys</span></div>
+          <div class="node"><b data-ru="Бизнес-модули">Business modules</b><span>orders · sales · inventory · crm · …</span></div>
+          <div class="node"><b data-ru="Платформа">Platform services</b><span>tasks · outbox · webhooks · cache · …</span></div>
+        </div>
+        <div class="arch-row three" style="margin-top:12px">
+          <div class="node"><b data-ru="Ваши миграции">Your migrations</b><span data-ru="создаёте и ревьюите сами">generated and reviewed by you</span></div>
+          <div class="node"><b>doctor</b><span>python -m apps.core.doctor</span></div>
+          <div class="node"><b>PostgreSQL</b><span data-ru="база; Redis и RabbitMQ по желанию">baseline; Redis and RabbitMQ opt-in</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="principles">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow"><b>04</b> <span data-ru="Принципы">Principles</span></p>
+      <h2 data-ru="Скучные части уже продуманы.">The boring parts are already thought through.</h2>
+    </div>
+    <div class="cards">
+      <div class="card"><span class="num">01</span><h3 data-ru="Независимость">Independence</h3><p data-ru="В сгенерированном проекте нет импортов из кита, общих API и скрытых пакетов. Он собирается без исходного репозитория.">A generated project has no imports from the kit, no shared API and no hidden package. It builds without the source repository.</p></div>
+      <div class="card"><span class="num">02</span><h3 data-ru="Ваши миграции">Your migrations</h3><p data-ru="Историю схемы ведёт клиент. Готовая история копируется только у модулей с политикой <code>bundled</code> — сейчас это <code>tasks</code>.">The client owns schema history. A ready-made history is copied only for modules with the <code>bundled</code> policy, currently <code>tasks</code>.</p></div>
+      <div class="card"><span class="num">03</span><h3 data-ru="Запрет по умолчанию">Deny by default</h3><p data-ru="Доступ ограничен владельцем или организацией и в API, и в сервисных командах. Суперпользователь не обходит границы арендаторов.">Access is scoped to the owner or organization in both the API and service commands. A superuser does not bypass tenant boundaries.</p></div>
+      <div class="card"><span class="num">04</span><h3 data-ru="Транзакции и гонки">Transactions and races</h3><p data-ru="Деньги, остатки и права меняются внутри транзакций PostgreSQL. Для этих путей есть тесты на конкурентный доступ.">Money, stock and permissions change inside PostgreSQL transactions. These paths have concurrency tests.</p></div>
+      <div class="card"><span class="num">05</span><h3 data-ru="Обновления через ревью">Reviewed upgrades</h3><p data-ru="Отчёт об обновлении только читает. Слияние включается явно, а изменения контрактов принимает человек.">The upgrade report is read-only. Merging is opt-in, and a human accepts contract changes.</p></div>
+      <div class="card"><span class="num">06</span><h3 data-ru="Инфраструктура по желанию">Optional infrastructure</h3><p data-ru="Базовый проект требует только PostgreSQL. Redis, RabbitMQ, Celery, S3 и WebSocket подключаются, когда они нужны.">The baseline needs only PostgreSQL. Redis, RabbitMQ, Celery, S3 and WebSockets are added when you need them.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="wrap limits">
+    <div class="sec-head" style="margin-bottom:0">
+      <p class="eyebrow"><b>05</b> <span data-ru="Ограничения">Limits</span></p>
+      <h2 data-ru="Чем PrimaryKit не является.">What PrimaryKit is not.</h2>
+      <p class="lead" data-ru="Лучше узнать это здесь, чем в продакшене.">Better to learn this here than in production.</p>
+    </div>
+    <ul>
+      <li data-ru="<b>Не SaaS и не общий бэкенд.</b> Нет хостинга, общих сервисов и рантайм-библиотеки."><b>Not a SaaS or a shared backend.</b> There is no hosting, shared service or runtime library.</li>
+      <li data-ru="<b>Не сертифицирован для production.</b> Зелёный CI исходников не проверяет вашу конфигурацию и ваши данные."><b>Not production-certified.</b> Green CI on the source does not verify your configuration or your data.</li>
+      <li data-ru="<b>Payments не проводит реальные платежи.</b> Адаптер провайдера вы пишете и проверяете сами."><b>Payments does not move real money.</b> You implement and verify the provider adapter.</li>
+      <li data-ru="<b>Sales не списывает остатки автоматически.</b> Orders, Sales и Payments — примеры, а не готовая коммерция."><b>Sales does not decrement stock automatically.</b> Orders, Sales and Payments are examples, not finished commerce.</li>
+      <li data-ru="<b>Нет автоматических обновлений.</b> Исправление из кита попадает в клиент только осознанным PR."><b>No automatic updates.</b> A fix from the kit reaches a client only through a deliberate PR.</li>
+      <li data-ru="<b>TLS, секреты, бэкапы и мониторинг</b> остаются ответственностью вашего развёртывания."><b>TLS, secrets, backups and monitoring</b> remain your deployment's responsibility.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="start" class="start">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="eyebrow"><b>06</b> <span data-ru="Старт">Start</span></p>
+      <h2 data-ru="Первый проект за несколько команд.">Your first project in a few commands.</h2>
+      <p class="lead" data-ru="Нужны Python 3.13, uv, Git и PostgreSQL 17.">You need Python 3.13, uv, Git and PostgreSQL 17.</p>
+    </div>
+    <div class="cmd">
+      <code id="clone">git clone https://github.com/RoshihOPM/primarykit.git</code>
+      <button class="btn btn-ghost" type="button" id="copy" data-ru="Копировать" data-done-en="Copied" data-done-ru="Скопировано">Copy</button>
+    </div>
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/getting-started.md" data-ru="Полное руководство" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/getting-started.md">Full guide</a>
+      <a class="btn btn-ghost" href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/modules.md" data-ru="Каталог модулей" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/modules.md">Module catalog</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a class="brand" href="#top" style="color:var(--text)">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#15181d"/><path d="M9 24V8h8a5 5 0 0 1 0 10h-4" fill="none" stroke="#d7f25a" stroke-width="3" stroke-linecap="square"/></svg>
+          PrimaryKit
+        </a>
+        <p style="margin-top:14px;max-width:34ch" data-ru="Генератор Django REST API проектов и переносимый каталог модулей.">A Django REST API project generator and portable module catalog.</p>
+      </div>
+      <div>
+        <h4 data-ru="Документация">Docs</h4>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/getting-started.md" data-ru="Начало работы" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/getting-started.md">Getting started</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/architecture.md" data-ru="Архитектура" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/architecture.md">Architecture</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/modules.md" data-ru="Модули" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/modules.md">Modules</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/module-updates.md" data-ru="Обновление модулей" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/module-updates.md">Module updates</a>
+      </div>
+      <div>
+        <h4 data-ru="Проект">Project</h4>
+        <a href="https://github.com/RoshihOPM/primarykit">GitHub</a>
+        <a href="https://github.com/RoshihOPM/primarykit/issues" data-ru="Задачи">Issues</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/CHANGELOG.md" data-ru="История изменений">Changelog</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/docs/en/project-status.md" data-ru="Статус проекта" data-ru-href="https://github.com/RoshihOPM/primarykit/blob/main/docs/project-status.md">Project status</a>
+      </div>
+      <div>
+        <h4 data-ru="Сообщество">Community</h4>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/CONTRIBUTING.md" data-ru="Участие">Contributing</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/SECURITY.md" data-ru="Безопасность">Security</a>
+        <a href="https://github.com/RoshihOPM/primarykit/blob/main/LICENSE" data-ru="Лицензия">License</a>
+      </div>
+    </div>
+    <div class="legal">
+      <span data-ru="Распространяется по лицензии MIT · © 2026 RoshihOPM">Released under the MIT License · © 2026 RoshihOPM</span>
+      <span data-ru="пре-релиз, не сертифицирован для production">pre-release, not production-certified</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var tabs = document.querySelectorAll('[role="tab"]');
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      tabs.forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
+      document.querySelectorAll('[data-panel]').forEach(function (p) {
+        p.classList.toggle('on', p.dataset.panel === tab.dataset.tab);
+      });
+    });
+  });
+
+  var nodes = document.querySelectorAll('[data-ru]');
+  nodes.forEach(function (n) {
+    n.dataset.en = n.innerHTML;
+    if (n.dataset.ruHref) { n.dataset.enHref = n.getAttribute('href'); }
+  });
+  var titles = {
+    en: 'PrimaryKit — a Django backend you fully own',
+    ru: 'PrimaryKit — Django-бэкенд, который целиком ваш'
+  };
+  var current = 'en';
+  function setLang(lang) {
+    current = lang;
+    document.documentElement.lang = lang;
+    document.title = titles[lang];
+    nodes.forEach(function (n) {
+      n.innerHTML = n.dataset[lang];
+      if (n.dataset.ruHref) { n.setAttribute('href', lang === 'ru' ? n.dataset.ruHref : n.dataset.enHref); }
+    });
+    document.querySelectorAll('[data-lang]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+    });
+    try { localStorage.setItem('pk-lang', lang); } catch (e) {}
+  }
+  document.querySelectorAll('[data-lang]').forEach(function (b) {
+    b.addEventListener('click', function () { setLang(b.dataset.lang); });
+  });
+  var saved = null;
+  try { saved = localStorage.getItem('pk-lang'); } catch (e) {}
+  if (saved === 'ru' || (!saved && /^ru\b/i.test(navigator.language || ''))) { setLang('ru'); }
+
+  var copy = document.getElementById('copy');
+  copy.addEventListener('click', function () {
+    var text = document.getElementById('clone').textContent;
+    var done = function () {
+      copy.textContent = current === 'ru' ? copy.dataset.doneRu : copy.dataset.doneEn;
+      setTimeout(function () { copy.innerHTML = copy.dataset[current]; }, 1600);
+    };
+    if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, function () {}); }
+  });
+})();
+</script>
+</body>
+</html>
