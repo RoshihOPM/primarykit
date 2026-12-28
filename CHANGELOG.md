@@ -4,7 +4,8 @@ All notable PrimaryKit source changes are described here. Generated clients have
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+- Static project site in `site/` (EN/RU, no build step) and a `Project site` workflow that publishes it to GitHub Pages. The generator does not copy `site/` into clients.
 
 ## [0.1.0-alpha.1] — 2026-11-17
 
@@ -40,7 +41,7 @@ First tagged prerelease (`v0.1.0-alpha.1`, Python package version `0.1.0a1`). No
 
 ## [Не выпущено]
 
-Пока ничего.
+- Статический сайт проекта в `site/` (EN/RU, без сборки) и workflow `Project site` для публикации на GitHub Pages. Генератор не копирует `site/` в клиентские проекты.
 
 ## [0.1.0-alpha.1] — 17.11.2026
 
