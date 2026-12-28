@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -105,6 +106,61 @@ def source_differs_from_commit(source: Path, modules) -> list[str]:
             if digest != committed[path]
         ]
     return problems
+
+
+def require_release(*, source: Path, ref: str) -> str:
+    """Return the commit of ``ref`` only if the source checkout already is that commit.
+
+    A guard, never a checkout: nothing is fetched, switched or refreshed in the
+    source, so the operator decides which code is on disk.
+    """
+    source = source.expanduser().resolve()
+
+    def git(*args: str) -> str | None:
+        try:
+            done = subprocess.run(
+                # --no-optional-locks: even ``status`` must not rewrite the source index.
+                ["git", "--no-optional-locks", "-C", str(source), *args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError:
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    top = git("rev-parse", "--show-toplevel")
+    if top is None or Path(top).resolve() != source:
+        raise ValueError(f"--to needs the source to be a Git checkout root: {source}")
+    wanted = None if ref.startswith("-") else git("rev-parse", "--verify", f"{ref}^{{commit}}")
+    if wanted is None:
+        raise ValueError(f"Unknown ref in the source repository: {ref}")
+    head = git("rev-parse", "--verify", "HEAD^{commit}")
+    if head is None:
+        raise ValueError(f"Cannot read HEAD of the source checkout: {source}")
+    status = git("status", "--porcelain", "--untracked-files=all")
+    problem = None
+    if head != wanted:
+        problem = "is at a different commit"
+    elif status is None or status:
+        problem = "has uncommitted or untracked changes"
+    else:
+        # ``status`` hides ignored files and index flags; the module bytes must match.
+        modules = [
+            path.name
+            for path in (source / "apps").iterdir()
+            if path.is_dir() and path.name != "__pycache__"
+        ]
+        foreign = source_differs_from_commit(source, modules)
+        if foreign:
+            problem = "has module files that differ from the commit: " + "; ".join(foreign)
+    if problem:
+        raise ValueError(
+            f"Source checkout {problem}. Requested {ref} is commit {wanted}; "
+            f"source HEAD is commit {head}. Nothing was written. Prepare a clean checkout "
+            f"yourself: git -C {shlex.quote(str(source))} checkout {shlex.quote(ref)}"
+        )
+    return wanted
 
 
 def compare_modules(*, source: Path, project: Path) -> dict:
@@ -337,6 +393,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
+        "--to",
+        metavar="REF",
+        help="Require the source checkout to be clean and exactly at this tag or commit",
+    )
+    parser.add_argument(
         "--three-way-plan", action="store_true", help="Read-only Git-backed merge assessment"
     )
     parser.add_argument(
@@ -378,6 +439,15 @@ def main(argv: list[str] | None = None) -> int:
         args.accept_reviewed or args.merged_path or args.keep_client_migrations
     ) and not args.apply_three_way:
         parser.error("Reviewed acceptance options require --apply-three-way")
+    release = {}
+    if args.to is not None:
+        try:
+            commit = require_release(source=args.source, ref=args.to)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        release = {"requested_ref": args.to, "resolved_commit": commit}
+    heading = f"Source release: {args.to} (commit {release['resolved_commit']})" if release else ""
     if args.apply_three_way:
         # Run as a script, only scripts/ is on sys.path; the package lives one level up.
         root = str(Path(__file__).resolve().parents[1])
@@ -393,8 +463,10 @@ def main(argv: list[str] | None = None) -> int:
             keep_client_migrations=tuple(args.keep_client_migrations),
         )
         if args.json:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(json.dumps(result | release, indent=2, ensure_ascii=False))
         else:
+            if release:
+                print(heading)
             print(
                 f"Applied {len(result['updated'])} non-schema changes to client branch; "
                 f"accepted reviewed modules: {', '.join(result['accepted']) or 'none'}."
@@ -409,8 +481,10 @@ def main(argv: list[str] | None = None) -> int:
             else compare_modules(source=args.source, project=args.project)
         )
     )
+    if release and not args.json:
+        print(heading)
     if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        print(json.dumps(result | release, indent=2, ensure_ascii=False))
     elif args.three_way_plan:
         for item in result["candidates"]:
             print(f"{item['module']}/{item['path']}: {item['reason'] or 'clean merge possible'}")
