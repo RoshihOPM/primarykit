@@ -16,6 +16,42 @@ uv run python scripts/module_upgrade.py --source . --project ../client-api --thr
 слияния дополнительно проверяет исходные Git-объекты и возможность слияния.
 Оба режима ничего не изменяют.
 
+## Обновление до конкретного релиза
+
+`--to REF` (тег вроде `v0.1.0-alpha.1` или SHA коммита) проверяет, что в
+источнике действительно нужный релиз. Это проверка, а не переключение:
+инструмент не делает `checkout` и `fetch` и не меняет источник. Он отказывает,
+ничего не записывая и завершаясь с кодом 1, если `REF` неизвестен, источник не
+является корнем Git, `HEAD` указывает на другой коммит, есть незакоммиченные
+или неотслеживаемые файлы либо файл модуля отличается от коммита (например,
+игнорируемый Git). Опция работает со всеми режимами; в выводе `--json`
+добавляются ключи `requested_ref` и `resolved_commit`.
+
+В старом релизе нет новой версии самого инструмента, поэтому держите две
+копии: скрипт запускайте из актуальной, а `--source` направляйте на копию
+релиза. Из `../primarykit`:
+
+```bash
+git -C ../primarykit worktree add ../primarykit-alpha v0.1.0-alpha.1
+uv run python scripts/module_upgrade.py --source ../primarykit-alpha --project ../client-api \
+  --to v0.1.0-alpha.1
+```
+
+Реальный вывод для клиента, созданного из коммита `20e1844`:
+
+```text
+Source release: v0.1.0-alpha.1 (commit 76c556c593602bc984b3eb9565a3eef5fbdc4aa3)
+core/doctor.py: source_update (review)
+core/management/commands/install_kit_module.py: source_update (review)
+core/module_registry.py: source_update (review)
+tasks/services.py: source_update (CONTRACT)
+users/serializers.py: source_update (CONTRACT)
+users/throttles.py: source_update (review)
+users/views.py: source_update (CONTRACT)
+```
+
+Без `--to` поведение не меняется: источником служит то, что сейчас извлечено.
+
 ## Применение с явным разрешением
 
 `--apply-safe` переносит только неконфликтующие изменения неконтрактных

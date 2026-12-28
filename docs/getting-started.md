@@ -109,6 +109,66 @@ uv run python manage.py makemigrations orders
 uv run python manage.py migrate
 ```
 
+`--dry-run` печатает план установки и ничего не записывает в проект:
+зависимости в порядке установки, создаваемые файлы, отличающиеся от источника
+файлы уже установленных модулей (установщик оставляет ваши), объявленные в
+манифестах переменные окружения, middleware, лимиты запросов и обработчики
+заданий, политику миграций, следующие команды и закреплённые `CATALOG_MODE` /
+`INVENTORY_MODE`. Выполняются те же проверки, что и при настоящей установке;
+если она отказала бы, план завершается ошибкой. `--json` выдаёт то же в
+машиночитаемом виде. Python-пакеты и настройки, которые
+`config/settings/base.py` читает сам (например `REDIS_CACHE_*`, `CELERY_*`),
+в план не входят.
+
+Пример: `install_kit_module privacy --source ../primarykit --dry-run` в проекте,
+созданном с `--apps tasks`:
+
+```text
+Will install: audit, privacy
+Dry run: nothing was written to the project.
+
+Dependency closure, in install order:
+  core: present (migrations: none)
+  notifications: present (migrations: none)
+  users: present (migrations: client)
+  audit: install (migrations: client)
+  tasks: present (migrations: bundled)
+  privacy: install (migrations: client)
+
+audit: creates 13 files
+  apps/audit/__init__.py
+  apps/audit/admin.py
+  apps/audit/apps.py
+  apps/audit/domain.py
+  apps/audit/manifest.py
+  apps/audit/models.py
+  apps/audit/serializers.py
+  apps/audit/services.py
+  apps/audit/statistics.py
+  apps/audit/tests/__init__.py
+  apps/audit/tests/test_audit.py
+  apps/audit/urls.py
+  apps/audit/views.py
+
+privacy: creates 8 files
+  apps/privacy/__init__.py
+  apps/privacy/apps.py
+  apps/privacy/domain.py
+  apps/privacy/manifest.py
+  apps/privacy/models.py
+  apps/privacy/services.py
+  apps/privacy/tests/__init__.py
+  apps/privacy/tests/test_retention.py
+  job handler privacy.execute = apps.privacy.services.process_retention_job
+
+Also updates: primarykit-origin.json
+
+After installing, restart Django.
+Then run:
+  python manage.py makemigrations audit privacy
+  python manage.py migrate
+```
+
 Или скопировать `apps/orders/` вручную: Django автоматически обнаружит его `manifest.py` и URLs при следующем запуске. Базовые Core/Users/Notifications должны уже быть. Команда не скачивает пакеты, не обновляет исходные папки, не выполняет миграции и не деплоит сервисы.
 
 Перед копированием установщик проверяет каждый выбранный модуль так же, как генератор, и при любой ошибке не устанавливает ничего:

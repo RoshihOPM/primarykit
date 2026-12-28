@@ -15,6 +15,43 @@ The default report classifies source, local and shared changes. The three-way
 plan verifies historical source blobs when available and reports mergeability;
 neither command modifies the client.
 
+## Upgrading to a named release
+
+`--to REF` (a tag such as `v0.1.0-alpha.1`, or a commit SHA) makes sure the
+source checkout is the release you mean. It is a guard, not a checkout: the
+tool never checks out, fetches or changes the source. It refuses, writing
+nothing and exiting with code 1, when `REF` is unknown, the source is not a
+Git checkout root, `HEAD` is a different commit, the tree has uncommitted or
+untracked changes, or a module file differs from the commit (for example an
+ignored file). It works with every mode above and below; `--json` output gains
+`requested_ref` and `resolved_commit`.
+
+An older release does not contain the newer tool itself, so keep two
+checkouts: run the script from your current one and point `--source` at a
+checkout of the release. Run from `../primarykit`:
+
+```bash
+git -C ../primarykit worktree add ../primarykit-alpha v0.1.0-alpha.1
+uv run python scripts/module_upgrade.py --source ../primarykit-alpha --project ../client-api \
+  --to v0.1.0-alpha.1
+```
+
+Real output for a client generated from commit `20e1844`:
+
+```text
+Source release: v0.1.0-alpha.1 (commit 76c556c593602bc984b3eb9565a3eef5fbdc4aa3)
+core/doctor.py: source_update (review)
+core/management/commands/install_kit_module.py: source_update (review)
+core/module_registry.py: source_update (review)
+tasks/services.py: source_update (CONTRACT)
+users/serializers.py: source_update (CONTRACT)
+users/throttles.py: source_update (review)
+users/views.py: source_update (CONTRACT)
+```
+
+Without `--to` the behaviour is unchanged: the source is whatever is checked
+out.
+
 ## Opt-in apply modes
 
 `--apply-safe` copies only non-contract Python updates that do not conflict

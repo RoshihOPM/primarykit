@@ -19,6 +19,11 @@ digest, and current trusted source digest. It differentiates source-only changes
 client-only customization, and conflicts. Manifest/models/URLs/services/auth files
 are marked `contract_review` when changed.
 
+To upgrade to a named release, add `--to REF`: the tool refuses unless the
+source checkout is clean and already at that commit, and never checks it out
+itself ([English](en/module-updates.md#upgrading-to-a-named-release) ·
+[Русский](module-updates.md#обновление-до-конкретного-релиза)).
+
 **The default report never modifies files.** Passing `--apply-safe` explicitly
 copies only clean source-only non-contract Python files and updates their
 recorded hashes. It refuses all contracts, migrations, deletions, conflicts and
