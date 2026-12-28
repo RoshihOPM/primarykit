@@ -1,5 +1,5 @@
 {
-  "note": "Immutable source baselines that CI upgrades to the current catalog. Pinned by full commit SHA on protected main because a tag name alone can move. No Git tag or GitHub release has been published yet; when one is, append its commit here and keep at least three entries.",
+  "note": "Immutable source baselines that CI upgrades to the current catalog. Pinned by full commit SHA on protected main because a tag name alone can move. When a Git tag or GitHub release is published, append its commit here and keep at least three entries.",
   "apps": ["tasks", "kanban", "deals", "inventory", "orders", "payments"],
   "baselines": [
     {
@@ -16,6 +16,11 @@
       "id": "2026-10-22-cli-sdk",
       "commit": "20e1844decc9594977782d30fca7bd47b60d1b99",
       "summary": "Portable CLI and TypeScript SDK; predates deterministic Inventory pagination."
+    },
+    {
+      "id": "v0.1.0-alpha.1",
+      "commit": "76c556c593602bc984b3eb9565a3eef5fbdc4aa3",
+      "summary": "First tagged prerelease (v0.1.0-alpha.1)."
     }
   ]
 }
