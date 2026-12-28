@@ -757,3 +757,55 @@ def test_install_kit_module_json_requires_dry_run(tmp_path, monkeypatch):
             module="audit", source=SOURCE_ROOT, dry_run=False, json=True
         )
     assert _tree(target) == before
+
+
+def test_install_plan_lists_files_a_present_module_lacks(tmp_path, monkeypatch):
+    target = _client(tmp_path, monkeypatch)
+    (target / "apps" / "users" / "admin.py").unlink()
+    before = _tree(target)
+
+    plan = _plan(SOURCE_ROOT, "audit")
+
+    assert "apps/users/admin.py" in _planned(plan)["users"]["missing"]
+    assert "apps/users/admin.py" not in _planned(plan)["users"]["differs"]
+    assert "  missing: apps/users/admin.py" in _plan(SOURCE_ROOT, "audit", as_json=False)
+    assert _tree(target) == before
+    _install(SOURCE_ROOT, "audit")
+    assert not (target / "apps" / "users" / "admin.py").exists()
+
+
+def test_install_plan_lists_routes_and_whether_they_are_registered(tmp_path, monkeypatch):
+    _client(tmp_path, monkeypatch)
+    source = tmp_path / "kit"
+    _kit_module(
+        source,
+        "extra",
+        manifest_extra=(
+            ', routes=(Route("api/v1/extra/"), '
+            'Route("api/v1/orgs/extra/", requires=("organizations",)))'
+        ),
+    )
+
+    routes = _planned(_plan(source))["extra"]["routes"]
+
+    assert [(route["prefix"], route["active"]) for route in routes] == [
+        ("api/v1/extra/", True),
+        ("api/v1/orgs/extra/", False),
+    ]
+    text = _plan(source, as_json=False)
+    assert "  route api/v1/extra/\n" in text
+    assert "api/v1/orgs/extra/ (not registered in this project)" in text
+
+
+@pytest.mark.parametrize("failing", ["TemporaryDirectory", "_compare_present"])
+def test_install_plan_reports_os_errors_as_command_errors(tmp_path, monkeypatch, failing):
+    target = _client(tmp_path, monkeypatch)
+    before = _tree(target)
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("simulated unreadable path")
+
+    monkeypatch.setattr(install_kit_module, failing, refuse)
+    with pytest.raises(CommandError, match="simulated unreadable path"):
+        _plan(SOURCE_ROOT, "audit")
+    assert _tree(target) == before

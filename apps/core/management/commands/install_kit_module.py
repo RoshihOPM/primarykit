@@ -322,14 +322,17 @@ def _follow_up(order: list[str], policies: dict[str, str]) -> list[str]:
     return commands
 
 
-def _differing_files(source_module: Path, project_module: Path) -> list[str]:
-    """Files present on both sides with other bytes. Symlinks are never followed."""
+def _compare_present(source_module: Path, project_module: Path) -> tuple[list[str], list[str]]:
+    """Files of a present module that differ from, or are absent from, the project.
+
+    Project symlinks are never followed.
+    """
     try:
         policy = _literal(_declaration(source_module / "manifest.py"), "migration_policy", "none")
     except (OSError, SyntaxError, ValueError, TypeError, StopIteration) as exc:
         raise CommandError(f"Invalid module manifest: {source_module}") from exc
     ignore = _copy_ignore(source_module, policy)
-    differing = []
+    differing, missing = [], []
     for current, directories, files in os.walk(source_module, followlinks=False):
         ignored = ignore(current, directories + files)
         directories[:] = sorted(entry for entry in directories if entry not in ignored)
@@ -337,16 +340,17 @@ def _differing_files(source_module: Path, project_module: Path) -> list[str]:
             incoming = Path(current) / entry
             relative = incoming.relative_to(source_module)
             target = project_module / relative
-            if not target.is_file():
-                continue
-            if (
-                incoming.is_symlink()
+            if not target.exists() and not target.is_symlink():
+                missing.append(relative.as_posix())
+            elif (
+                not target.is_file()
+                or incoming.is_symlink()
                 or target.is_symlink()
                 or not target.resolve().is_relative_to(project_module.resolve())
                 or incoming.read_bytes() != target.read_bytes()
             ):
                 differing.append(relative.as_posix())
-    return sorted(differing)
+    return sorted(differing), sorted(missing)
 
 
 def _contributions(module: Path) -> dict:
@@ -362,6 +366,33 @@ def _contributions(module: Path) -> dict:
         "throttle_rates": dict(_literal(declaration, "throttle_rates", ())),
         "job_handlers": dict(_literal(declaration, "job_handlers", ())),
     }
+
+
+def _routes(module: Path, mode: str | None, installed: set[str]) -> list[dict]:
+    """Manifest routes, and whether this project would register each one.
+
+    Raises ValueError when a manifest builds its routes from non-literals.
+    """
+    declaration = _declaration(module / "manifest.py")
+    calls = declaration["routes"].elts if "routes" in declaration else []
+    routes = []
+    for call in calls:
+        if not isinstance(call, ast.Call):
+            raise ValueError("Route() call expected")
+        values = dict(zip(("prefix", "requires", "mode", "urlconf"), call.args, strict=False))
+        values |= {keyword.arg: keyword.value for keyword in call.keywords}
+        route = {"requires": (), "mode": None} | {
+            key: ast.literal_eval(value) for key, value in values.items() if key != "urlconf"
+        }
+        routes.append(
+            {
+                "prefix": route["prefix"],
+                "requires": list(route["requires"]),
+                "mode": route["mode"],
+                "active": route["mode"] in {None, mode} and set(route["requires"]) <= installed,
+            }
+        )
+    return routes
 
 
 def build_plan(*, source: Path, destination: Path, requested: str, existing: set[str]) -> dict:
@@ -398,6 +429,14 @@ def build_plan(*, source: Path, destination: Path, requested: str, existing: set
                     for path in (stage / name).rglob("*")
                     if path.is_file()
                 )
+                mode = _mode(
+                    destination / "config" / "settings" / "base.py", f"{name.upper()}_MODE"
+                )
+                try:
+                    routes = _routes(stage / name, mode, existing | set(order))
+                except (ValueError, KeyError, TypeError):
+                    routes = []
+                    warnings.append(f"Routes of {name} are not literal and are not listed.")
                 modules.append(
                     {
                         "name": name,
@@ -405,6 +444,8 @@ def build_plan(*, source: Path, destination: Path, requested: str, existing: set
                         "migration_policy": policies[name],
                         "creates": created,
                         "differs": [],
+                        "missing": [],
+                        "routes": routes,
                         **_contributions(stage / name),
                     }
                 )
@@ -421,16 +462,15 @@ def build_plan(*, source: Path, destination: Path, requested: str, existing: set
                     f"apps/{name}/ exists without manifest.py: the installer treats it as "
                     "present and will not install the kit module."
                 )
+            differs, missing = _compare_present(source / "apps" / name, installed)
             modules.append(
                 {
                     "name": name,
                     "status": "present",
                     "migration_policy": policy,
                     "creates": [],
-                    "differs": [
-                        f"apps/{name}/{path}"
-                        for path in _differing_files(source / "apps" / name, installed)
-                    ],
+                    "differs": [f"apps/{name}/{path}" for path in differs],
+                    "missing": [f"apps/{name}/{path}" for path in missing],
                 }
             )
 
@@ -488,13 +528,17 @@ def render_plan(plan: dict) -> str:
             lines += [f"  middleware {path}" for path in module["middleware"]]
             lines += [f"  throttle rate {k} = {v}" for k, v in module["throttle_rates"].items()]
             lines += [f"  job handler {k} = {v}" for k, v in module["job_handlers"].items()]
-        elif module["differs"]:
+            for route in module["routes"]:
+                note = "" if route["active"] else " (not registered in this project)"
+                lines.append(f"  route {route['prefix']}{note}")
+        elif module["differs"] or module["missing"]:
             lines += [
                 "",
-                f"{name}: already present, but these files differ from the source. The real "
-                "command leaves them as they are (see scripts/module_upgrade.py in the kit):",
+                f"{name}: already present. The real command leaves it as it is "
+                "(see scripts/module_upgrade.py in the kit).",
             ]
-            lines += [f"  {path}" for path in module["differs"]]
+            for key in ("differs", "missing"):
+                lines += [f"  {key}: {path}" for path in module[key]]
     if plan["updates"]:
         lines += ["", "Also updates: " + ", ".join(plan["updates"])]
     if plan["schema_modes"]:
@@ -533,12 +577,15 @@ class Command(BaseCommand):
             raise CommandError("Expected apps/ in both source and destination.")
         existing = {path.name for path in (destination / "apps").iterdir() if path.is_dir()}
         if options["dry_run"]:
-            plan = build_plan(
-                source=source,
-                destination=destination,
-                requested=options["module"],
-                existing=existing,
-            )
+            try:
+                plan = build_plan(
+                    source=source,
+                    destination=destination,
+                    requested=options["module"],
+                    existing=existing,
+                )
+            except (OSError, SyntaxError, ValueError) as exc:
+                raise CommandError(f"Cannot build the installation plan: {exc}") from exc
             as_json = options.get("json")
             self.stdout.write(
                 json.dumps(plan, indent=2, ensure_ascii=False) if as_json else render_plan(plan)
