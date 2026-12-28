@@ -5,11 +5,12 @@ from datetime import timedelta
 from threading import Barrier, Thread
 
 import pytest
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import close_old_connections, connection, connections
 from django.utils import timezone
 
 from apps.audit.models import AuditEvent
+from apps.privacy import services
 from apps.privacy.domain import load_policy, planned_execution, validate_reference
 from apps.privacy.models import PrivacyRequest, PrivacySubject
 from apps.privacy.services import (
@@ -230,10 +231,9 @@ def test_grace_prevents_early_execution_and_policy_drift(administrator, subject,
         "slow": {**POLICIES["slow"], "grace_days": 5},
     }
     with pytest.raises(ValueError, match="changed"):
-        execute_manually(
-            request_id=request.pk,
-            actor=administrator,
-            now=request.execute_after + timedelta(seconds=1),
+        # The clock override is a private test seam, never a public argument.
+        services._execute(
+            request.pk, actor=administrator, now=request.execute_after + timedelta(seconds=1)
         )
     request.refresh_from_db()
     assert request.status == PrivacyRequest.Status.PENDING
@@ -262,7 +262,11 @@ def test_legal_hold_before_and_during_request(administrator, subject):
         actor=administrator,
     )["legal_hold"]
     release_legal_hold(
-        scope="client:one", kind="person", subject_id=subject.pk, actor=administrator
+        scope="client:one",
+        kind="person",
+        subject_id=subject.pk,
+        reason="legal",
+        actor=administrator,
     )
     request.refresh_from_db()
     assert request.status == PrivacyRequest.Status.PENDING
@@ -304,7 +308,11 @@ def test_hold_invalidates_enqueued_generation(administrator, subject, settings):
     subject.refresh_from_db()
     assert subject.first_name == "Confidential"
     release_legal_hold(
-        scope="client:one", kind="person", subject_id=subject.pk, actor=administrator
+        scope="client:one",
+        kind="person",
+        subject_id=subject.pk,
+        reason="dispute",
+        actor=administrator,
     )
     assert BackgroundJob.objects.count() == 2
     assert run_next()
@@ -363,6 +371,133 @@ def test_rejects_untrusted_job_payload_and_hold_reasons(administrator, subject):
             reason="customer email address",
             actor=administrator,
         )
+
+
+def _hold(administrator, subject, reason):
+    return set_legal_hold(
+        scope="client:one", kind="person", subject_id=subject.pk, reason=reason, actor=administrator
+    )
+
+
+def _release(administrator, subject, reason):
+    return release_legal_hold(
+        scope="client:one", kind="person", subject_id=subject.pk, reason=reason, actor=administrator
+    )
+
+
+@pytest.mark.django_db
+def test_second_hold_cannot_replace_or_be_released_as_the_first(administrator, subject):
+    _hold(administrator, subject, "legal")
+    request = make_request(administrator, subject)
+    assert _hold(administrator, subject, "legal").hold_reason == "legal"  # idempotent
+    with pytest.raises(ValueError, match="already active"):
+        _hold(administrator, subject, "dispute")
+    with pytest.raises(ValueError, match="does not match"):
+        _release(administrator, subject, "dispute")
+    with pytest.raises(ValueError, match="approved"):
+        _release(administrator, subject, "customer email address")
+    with pytest.raises(TypeError):
+        release_legal_hold(
+            scope="client:one", kind="person", subject_id=subject.pk, actor=administrator
+        )
+    held = PrivacySubject.objects.get(reference=subject.pk)
+    request.refresh_from_db()
+    assert (held.legal_hold, held.hold_reason) == (True, "legal")
+    assert request.status == PrivacyRequest.Status.HELD
+    assert not execute_manually(request_id=request.pk, actor=administrator)
+    assert AuditEvent.objects.filter(action="privacy.hold.placed").count() == 1
+    assert not AuditEvent.objects.filter(action="privacy.hold.released").exists()
+
+    assert not _release(administrator, subject, "legal").legal_hold
+    event = AuditEvent.objects.get(action="privacy.hold.released")
+    assert event.changes == {"reason": "legal"}
+    assert not _release(administrator, subject, "legal").legal_hold  # idempotent replay
+    assert AuditEvent.objects.filter(action="privacy.hold.released").count() == 1
+
+
+@pytest.mark.django_db
+def test_release_never_queues_a_request_created_manually(administrator, subject, settings):
+    request = make_request(administrator, subject)  # automation is off: a manual request
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = True
+    _hold(administrator, subject, "legal")
+    _release(administrator, subject, "legal")
+    request.refresh_from_db()
+    assert request.status == PrivacyRequest.Status.PENDING
+    assert not BackgroundJob.objects.exists()
+    assert not run_next()
+    subject.refresh_from_db()
+    assert subject.first_name == "Confidential"
+    assert execute_manually(request_id=request.pk, actor=administrator)
+
+
+@pytest.mark.django_db
+def test_request_created_under_hold_needs_manual_execution(administrator, subject, settings):
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = True
+    _hold(administrator, subject, "legal")
+    request = make_request(administrator, subject)
+    _release(administrator, subject, "legal")
+    assert not BackgroundJob.objects.exists()  # no proof of automatic creation: fail safe
+    assert execute_manually(request_id=request.pk, actor=administrator)
+
+
+@pytest.mark.django_db
+def test_manual_completion_is_attributed_to_the_administrator(administrator, subject, settings):
+    request = make_request(administrator, subject)
+    assert execute_manually(request_id=request.pk, actor=administrator)
+    assert AuditEvent.objects.get(action="privacy.completed").actor_id == administrator.pk
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = True
+    other = User.objects.create_user(email="second-target@example.com", password="strong-pass-123")
+    make_request(administrator, other)
+    assert run_next()
+    automatic = AuditEvent.objects.filter(action="privacy.completed").exclude(
+        target_id=str(request.pk)
+    )
+    assert automatic.get().actor_id is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ["False", "true", 1, 0, None])
+def test_automatic_flag_must_be_a_real_boolean(administrator, subject, settings, value):
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = value
+    with pytest.raises(ImproperlyConfigured):
+        make_request(administrator, subject)
+    with pytest.raises(ImproperlyConfigured):
+        make_request(administrator, subject, dry_run=True)
+    assert not PrivacyRequest.objects.exists()
+    assert not BackgroundJob.objects.exists()
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = True
+    request = make_request(administrator, subject)
+    settings.PRIVACY_AUTO_EXECUTION_ENABLED = value
+    with pytest.raises(ImproperlyConfigured):
+        process_retention_job({"request_id": str(request.pk), "revision": 0})
+    subject.refresh_from_db()
+    assert subject.first_name == "Confidential"
+
+
+@pytest.mark.django_db
+def test_public_commands_cannot_override_the_clock(administrator, subject):
+    future = timezone.now() + timedelta(days=30)
+    past = timezone.now() - timedelta(days=30)
+    arguments = dict(
+        scope="client:one",
+        kind="person",
+        subject_id=subject.pk,
+        policy_code="slow",
+        action="redact",
+        actor=administrator,
+    )
+    with pytest.raises(TypeError):
+        preview(**arguments, now=past)
+    with pytest.raises(TypeError):
+        request_retention(**arguments, idempotency_key=uuid.uuid4(), now=past)
+    assert not PrivacyRequest.objects.exists()
+    request = request_retention(**arguments, idempotency_key=uuid.uuid4())
+    with pytest.raises(TypeError):
+        execute_manually(request_id=request.pk, actor=administrator, now=future)
+    with pytest.raises(ValueError, match="grace"):
+        execute_manually(request_id=request.pk, actor=administrator)
+    subject.refresh_from_db()
+    assert subject.first_name == "Confidential"
 
 
 @pytest.mark.django_db(transaction=True)

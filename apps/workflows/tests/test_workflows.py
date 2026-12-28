@@ -5,7 +5,7 @@ from dataclasses import FrozenInstanceError
 from threading import Barrier
 
 import pytest
-from django.db import close_old_connections, connection, connections, models
+from django.db import close_old_connections, connection, connections, models, router, transaction
 from django.test.utils import isolate_apps
 
 from apps.workflows.domain import (
@@ -298,4 +298,103 @@ def test_postgresql_concurrent_double_transition(aggregate_model, definition):
         results = [f.result(timeout=20) for f in futures]
     assert sum(r == "stale" for r in results) == 1
     assert sum(r != "stale" for r in results) == 1
+    assert WorkflowTransitionHistory.objects.count() == 1
+
+
+@pytest.fixture
+def joined_models():
+    with isolate_apps("apps.workflows"):
+
+        class TestReviewer(models.Model):
+            name = models.CharField(max_length=64)
+
+            class Meta:
+                app_label = "workflows"
+
+        class TestJoinedAggregate(WorkflowStateMixin):
+            owner_key = models.CharField(max_length=64)
+            approvable = models.BooleanField(default=True)
+            reviewer = models.ForeignKey(TestReviewer, null=True, on_delete=models.PROTECT)
+
+            class Meta:
+                app_label = "workflows"
+
+        with connection.schema_editor() as editor:
+            editor.create_model(TestReviewer)
+            editor.create_model(TestJoinedAggregate)
+        try:
+            yield TestJoinedAggregate, TestReviewer
+        finally:
+            with connection.schema_editor() as editor:
+                editor.delete_model(TestJoinedAggregate)
+                editor.delete_model(TestReviewer)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_joined_scope_locks_only_the_aggregate_row(joined_models, definition):
+    """select_related over a nullable FK is an outer join PostgreSQL cannot lock."""
+    aggregate_model, reviewer_model = joined_models
+    reviewer = reviewer_model.objects.create(name="reviewer")
+    scope = aggregate_model.objects.select_related("reviewer").filter(owner_key="tenant1")
+    for linked in (None, reviewer):
+        obj = aggregate_model.objects.create(
+            owner_key="tenant1", workflow_state="draft", reviewer=linked
+        )
+        _advance(definition, aggregate_model, obj.pk, queryset=scope, record_history=True)
+        obj.refresh_from_db()
+        assert (obj.workflow_state, obj.workflow_version) == ("approved", 1)
+    assert WorkflowTransitionHistory.objects.count() == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postgresql_joined_scope_does_not_lock_related_rows(joined_models, definition):
+    if connection.vendor != "postgresql":
+        pytest.skip("Row-lock scope requires PostgreSQL")
+    aggregate_model, reviewer_model = joined_models
+    reviewer = reviewer_model.objects.create(name="reviewer")
+    obj = aggregate_model.objects.create(
+        owner_key="tenant1", workflow_state="draft", reviewer=reviewer
+    )
+    # An inner join is lockable, so without of=("self",) the reviewer row is locked too.
+    scope = aggregate_model.objects.select_related("reviewer").filter(reviewer__isnull=False)
+
+    def probe(actor, aggregate):
+        def locked_probe():
+            close_old_connections()
+            try:
+                with transaction.atomic():
+                    return (
+                        reviewer_model.objects.select_for_update(nowait=True).get(pk=reviewer.pk).pk
+                    )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(locked_probe).result(timeout=10) == reviewer.pk
+        return True
+
+    _advance(definition, aggregate_model, obj.pk, queryset=scope, authorize=probe)
+    obj.refresh_from_db()
+    assert obj.workflow_version == 1
+
+
+class _ReplicaReadRouter:
+    """Reads go to an alias that must never be used for the locking transaction."""
+
+    def db_for_read(self, model, **hints):
+        return "replica"
+
+    def db_for_write(self, model, **hints):
+        return "default"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_transaction_uses_the_write_alias_under_a_router(aggregate_model, definition, monkeypatch):
+    obj = aggregate_model.objects.create(owner_key="tenant1", workflow_state="draft")
+    monkeypatch.setattr(router, "routers", [_ReplicaReadRouter()])
+    assert aggregate_model.objects.all().db == "replica"
+    _advance(definition, aggregate_model, obj.pk, record_history=True)
+    monkeypatch.undo()
+    obj.refresh_from_db()
+    assert (obj.workflow_state, obj.workflow_version) == ("approved", 1)
     assert WorkflowTransitionHistory.objects.count() == 1

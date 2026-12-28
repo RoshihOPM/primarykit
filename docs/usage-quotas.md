@@ -22,18 +22,46 @@ after verifying its own product, billing, trial, or admin entitlement rules.
   a PostgreSQL transaction and create one immutable event with a policy snapshot.
   Returns `UsageResult(policy_id, code, used_units, limit_units, remaining_units,
   replayed)`. Pass **the same policy_id and key on retries**, including after
-  period rollover; keys are unique *per policy*, not globally.
+  period rollover; keys are unique *per policy*, not globally. See
+  [Event keys and replays](#event-keys-and-replays).
 - `get_quota_status(actor=..., policy_id=...)`: scoped read of current counters.
   Optional Statistics exposes `usage_quotas.active_policies` (snapshot) and
   `usage_quotas.consumed_units` (period, filtered by event creation time).
 
 Periods are explicit half-open intervals `[period_start, period_end)`; expiry
-is also exclusive. A zero limit is a deliberately disabled policy. Periods for
+is also exclusive. `period_start` and `period_end` are required aware datetimes;
+a missing or naive value raises `QuotaRuleError`. A zero limit is a deliberately
+disabled policy. Periods for
 the same scope and code cannot overlap via provisioning (PostgreSQL advisory lock
 serializes writers). Adjacent windows are permitted. Policies are **immutable**:
 replace changes through future non-overlapping policies, not direct row updates.
+`expires_at` ends *consumption* early but does not shorten the reserved window:
+a policy that expired early **still blocks a replacement** for the same scope
+and code until its original `period_end`. Plan the window you can live with, or
+provision the replacement to start at that `period_end`; there is no supported
+way to free the remainder of an expired window.
 Usage event snapshots store the original cap, scope, window, and client metadata.
 No Redis cache is an authority for usage or paid entitlements.
+
+## Event keys and replays
+
+`event_key` identifies **one business action** and must be **derived on the
+server** from that action (for example `f"export:{export.id}"` or
+`f"invoice:{invoice.id}:send"`). Do not pass a client-supplied idempotency key
+through as the event key. Keys are unique per *policy*, not per member, and a
+tenant policy is shared by every member of the organization: if two members send
+the same client-chosen key, the second call is treated as a replay of the first,
+consumes nothing and reports the first member's usage. If a client idempotency
+key must take part, bind it on the server to the authenticated actor and the
+action (for example `f"{action}:{actor.id}:{client_key}"`) and validate it first.
+
+A replay returns the stored result with `replayed=True` and **does not consume
+units again**; a different `units` value for an existing key raises
+`QuotaConflict`. Callers **must branch on `replayed`**: `replayed=False` means
+this call reserved the units and the protected work should run in this
+transaction; `replayed=True` means the action was already counted, so return the
+previously produced result (or skip the work) instead of performing it a second
+time. Treating both outcomes the same performs the work twice for one charge.
 
 ## Security, consistency and operations
 

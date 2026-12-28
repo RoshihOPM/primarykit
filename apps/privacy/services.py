@@ -3,7 +3,7 @@
 import uuid
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.module_loading import import_string
@@ -16,9 +16,19 @@ from apps.privacy.domain import (
     validate_reference,
 )
 from apps.privacy.models import PrivacyRequest, PrivacySubject
+from apps.tasks.models import BackgroundJob
 from apps.tasks.services import enqueue
 
 JOB_CODE = "privacy.execute"
+JOB_NAMESPACE = "privacy"
+
+
+def _auto_enabled():
+    """Only a real boolean enables automation; "False" or 1 must never do so."""
+    value = getattr(settings, "PRIVACY_AUTO_EXECUTION_ENABLED", False)
+    if type(value) is not bool:
+        raise ImproperlyConfigured("PRIVACY_AUTO_EXECUTION_ENABLED must be a bool")
+    return value
 
 
 def _admin(actor):
@@ -56,34 +66,52 @@ def _event(request, old_status, *, actor=None, action="status"):
     )
 
 
-def _hold_event(subject, *, actor, action):
+def _hold_event(subject, *, actor, action, reason):
     record_event(
         action=f"privacy.hold.{action}",
         target_type="privacy.PrivacySubject",
         target_id=subject.pk,
         actor=actor,
-        changes={"reason": subject.hold_reason},
+        changes={"reason": reason},
     )
+
+
+def _hold_reason(reason):
+    if not isinstance(reason, str) or reason not in HOLD_REASONS:
+        raise ValueError("Use an approved, non-PII legal hold reason code")
+    return reason
 
 
 def _queue(request):
     """Requires an explicit setting AND registered trusted Tasks handler."""
     enqueue(
         code=JOB_CODE,
-        namespace="privacy",
+        namespace=JOB_NAMESPACE,
         payload={"request_id": str(request.pk), "revision": request.revision},
         idempotency_key=f"{request.pk}:{request.revision}",
         run_after=request.execute_after,
     )
 
 
-def preview(*, scope, kind, subject_id, policy_code, action, actor, now=None):
+def _created_for_automation(request):
+    """True only when a job was queued at creation, i.e. automation was on then.
+
+    A request is created with revision 0 and every hold/release/cancel bumps it,
+    so only the creation-time job can carry the ``<id>:0`` key. A manual request,
+    a request created under a hold, or one whose job row was pruned has no such
+    proof and stays manual (fail safe).
+    """
+    return BackgroundJob.objects.filter(
+        namespace=JOB_NAMESPACE, code=JOB_CODE, idempotency_key=f"{request.pk}:0"
+    ).exists()
+
+
+def preview(*, scope, kind, subject_id, policy_code, action, actor):
     """A dry-run calculates eligibility without invoking handlers or writing rows."""
     _admin(actor)
     subject_id, _ = validate_reference(scope, kind, subject_id)
     policy = _policy(policy_code, kind, action)
-    now = now or timezone.now()
-    planned = planned_execution(now, policy)
+    planned = planned_execution(timezone.now(), policy)
     held = PrivacySubject.objects.filter(
         scope=scope, kind=kind, reference=subject_id, legal_hold=True
     ).exists()
@@ -95,21 +123,20 @@ def preview(*, scope, kind, subject_id, policy_code, action, actor, now=None):
         "action": action,
         "execute_after": planned,
         "legal_hold": held,
-        "automatic": bool(getattr(settings, "PRIVACY_AUTO_EXECUTION_ENABLED", False)),
+        "automatic": _auto_enabled(),
         "dry_run": True,
     }
 
 
 def request_retention(
-    *, scope, kind, subject_id, policy_code, action, idempotency_key, actor, dry_run=False, now=None
+    *, scope, kind, subject_id, policy_code, action, idempotency_key, actor, dry_run=False
 ):
     _admin(actor)
     subject_id, key = validate_reference(scope, kind, subject_id, idempotency_key)
     if key is None:
         raise ValueError("A UUID idempotency key is required")
     policy = _policy(policy_code, kind, action)
-    now = now or timezone.now()
-    after = planned_execution(now, policy)
+    automatic = _auto_enabled()
     if dry_run:
         return preview(
             scope=scope,
@@ -118,8 +145,8 @@ def request_retention(
             policy_code=policy_code,
             action=action,
             actor=actor,
-            now=now,
         )
+    after = planned_execution(timezone.now(), policy)
     with transaction.atomic():
         subject, _ = PrivacySubject.objects.get_or_create(
             scope=scope, kind=kind, reference=subject_id
@@ -163,9 +190,7 @@ def request_retention(
                 raise ValueError("Conflicting idempotency key") from None
             return prior
         _event(request, None, actor=actor, action="requested")
-        if status == PrivacyRequest.Status.PENDING and getattr(
-            settings, "PRIVACY_AUTO_EXECUTION_ENABLED", False
-        ):
+        if status == PrivacyRequest.Status.PENDING and automatic:
             _queue(request)
         return request
 
@@ -173,18 +198,21 @@ def request_retention(
 def set_legal_hold(*, scope, kind, subject_id, reason, actor):
     _admin(actor)
     subject_id, _ = validate_reference(scope, kind, subject_id)
-    if not isinstance(reason, str) or reason not in HOLD_REASONS:
-        raise ValueError("Use an approved, non-PII legal hold reason code")
+    reason = _hold_reason(reason)
     with transaction.atomic():
         subject, _ = PrivacySubject.objects.get_or_create(
             scope=scope, kind=kind, reference=subject_id
         )
         subject = PrivacySubject.objects.select_for_update().get(pk=subject.pk)
-        if subject.legal_hold and subject.hold_reason == reason:
-            return subject
+        if subject.legal_hold:
+            if subject.hold_reason == reason:
+                return subject
+            # One hold slot per subject: replacing the reason would let a single
+            # release drop two independent holds. Fail closed instead.
+            raise ValueError("A legal hold with a different reason is already active")
         subject.legal_hold, subject.hold_reason = True, reason
         subject.save(update_fields=("legal_hold", "hold_reason"))
-        _hold_event(subject, actor=actor, action="placed")
+        _hold_event(subject, actor=actor, action="placed", reason=reason)
         for request in PrivacyRequest.objects.select_for_update().filter(
             subject=subject, status=PrivacyRequest.Status.PENDING
         ):
@@ -196,18 +224,23 @@ def set_legal_hold(*, scope, kind, subject_id, reason, actor):
         return subject
 
 
-def release_legal_hold(*, scope, kind, subject_id, actor):
+def release_legal_hold(*, scope, kind, subject_id, reason, actor):
+    """Release exactly the named hold; a mismatching reason fails closed."""
     _admin(actor)
     subject_id, _ = validate_reference(scope, kind, subject_id)
+    reason = _hold_reason(reason)
+    automatic = _auto_enabled()
     with transaction.atomic():
         subject = PrivacySubject.objects.select_for_update().get(
             scope=scope, kind=kind, reference=subject_id
         )
         if not subject.legal_hold:
             return subject
+        if subject.hold_reason != reason:
+            raise ValueError("Release reason does not match the active legal hold")
         subject.legal_hold, subject.hold_reason = False, ""
         subject.save(update_fields=("legal_hold", "hold_reason"))
-        _hold_event(subject, actor=actor, action="released")
+        _hold_event(subject, actor=actor, action="released", reason=reason)
         for request in PrivacyRequest.objects.select_for_update().filter(
             subject=subject, status=PrivacyRequest.Status.HELD
         ):
@@ -216,7 +249,8 @@ def release_legal_hold(*, scope, kind, subject_id, actor):
             request.revision += 1
             request.save(update_fields=("status", "revision", "updated_at"))
             _event(request, old, actor=actor, action="released")
-            if getattr(settings, "PRIVACY_AUTO_EXECUTION_ENABLED", False):
+            # Never start a manually created request because the flag is on now.
+            if automatic and _created_for_automation(request):
                 _queue(request)
         return subject
 
@@ -245,7 +279,8 @@ def cancel_request(*, request_id, actor):
         return request
 
 
-def _execute(request_id, *, now=None, revision=None, automatic=False):
+def _execute(request_id, *, actor=None, now=None, revision=None, automatic=False):
+    # ``now`` is a private test seam; public commands always use the server clock.
     now = now or timezone.now()
     with transaction.atomic():
         subject, request = _lock_request(request_id)
@@ -253,7 +288,7 @@ def _execute(request_id, *, now=None, revision=None, automatic=False):
             return False  # Stale Tasks delivery after hold/release/cancellation.
         if request.status != PrivacyRequest.Status.PENDING or subject.legal_hold:
             return False
-        if automatic and not getattr(settings, "PRIVACY_AUTO_EXECUTION_ENABLED", False):
+        if automatic and not _auto_enabled():
             raise PermissionDenied("Automatic privacy processing is disabled")
         if now < request.execute_after:
             raise ValueError("Retention grace window has not expired")
@@ -273,13 +308,13 @@ def _execute(request_id, *, now=None, revision=None, automatic=False):
         request.status = PrivacyRequest.Status.COMPLETED
         request.completed_at = now
         request.save(update_fields=("status", "completed_at", "updated_at"))
-        _event(request, old, action="completed")
+        _event(request, old, actor=actor, action="completed")
         return True
 
 
-def execute_manually(*, request_id, actor, now=None):
+def execute_manually(*, request_id, actor):
     _admin(actor)
-    return _execute(request_id, now=now)
+    return _execute(request_id, actor=actor)
 
 
 def process_retention_job(payload):

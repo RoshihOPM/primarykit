@@ -60,9 +60,14 @@ def advance(
         field = queryset.model._meta.get_field(field_name)
         if not field.concrete or field.is_relation:
             raise ValueError("Workflow state and version fields must be concrete columns")
-    using = queryset.db
+    # Lock only the aggregate row: joined tables stay unlocked and an outer join
+    # from select_related() over a nullable FK remains valid on PostgreSQL. The
+    # locking queryset resolves the write alias, which a router may route apart
+    # from queryset.db (a read alias); every statement below uses that alias.
+    locked = queryset.select_for_update(of=("self",))
+    using = locked.db
     with transaction.atomic(using=using):
-        aggregate = queryset.select_for_update().get(pk=pk)
+        aggregate = locked.get(pk=pk)
         if authorize(actor, aggregate) is not True:
             raise WorkflowPermissionDenied("Aggregate access denied")
         state = getattr(aggregate, state_field)
@@ -80,10 +85,14 @@ def advance(
             aggregate=aggregate,
             metadata=metadata,
         )
-        changed = queryset.filter(
-            pk=aggregate.pk,
-            **{state_field: state, version_field: current_version},
-        ).update(**{state_field: event.to_state, version_field: event.version})
+        changed = (
+            queryset.using(using)
+            .filter(
+                pk=aggregate.pk,
+                **{state_field: state, version_field: current_version},
+            )
+            .update(**{state_field: event.to_state, version_field: event.version})
+        )
         if changed != 1:
             raise StaleTransition("Concurrent workflow update")
         if record_history:
