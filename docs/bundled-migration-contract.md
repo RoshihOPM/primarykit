@@ -18,7 +18,7 @@ standalone/tenant графы `catalog` и `inventory`.
 ```bash
 # Из доверенного клона PrimaryKit:
 export DATABASE_URL='postgresql://audit_user:...@db.example/client_db'
-python scripts/migration_adoption.py --source . --project ../customer-backend \
+uv run python scripts/migration_adoption.py --source . --project ../customer-backend \
   --verify-postgres --strict
 ```
 

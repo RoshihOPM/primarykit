@@ -74,7 +74,11 @@ class RoleSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         permissions = validated_data.pop("permission_codes", None)
-        instance = super().update(instance, validated_data)
+        # Never a full-row save: an unrelated PATCH must not restore a stale name or
+        # re-insert a concurrently deleted role.
+        if "name" in validated_data:
+            instance.name = validated_data["name"]
+            instance.save(update_fields=["name"])
         if permissions is not None:
             instance.permissions.set(permissions)
         return instance

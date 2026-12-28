@@ -8,8 +8,8 @@
 ## Проверка без изменений
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client-api --json
-python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
 ```
 
 Отчёт классифицирует изменения источника и клиента. План трёхстороннего
@@ -28,8 +28,8 @@ Python-файлов. При неизвестной истории, удален�
 
 ```bash
 git -C ../client-api switch -c chore/primarykit-upgrade
-python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
-python scripts/module_upgrade.py --source . --project ../client-api --apply-three-way --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --apply-three-way --json
 git -C ../client-api diff --check
 git -C ../client-api diff
 # Затем — ревью, PostgreSQL-тесты, коммит и PR в репозитории клиента.
@@ -68,7 +68,7 @@ git -C ../client-api diff
 3. Запустите применение, перечислив проверенные модули:
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client-api \
+uv run python scripts/module_upgrade.py --source . --project ../client-api \
   --apply-three-way --accept-reviewed tasks kanban \
   --merged-path kanban/services.py \
   --keep-client-migrations tasks --json
@@ -133,7 +133,7 @@ Order, PaymentIntent), коммитит клиентские правки и о�
   миграцией данных не доказаны; откат не проверяется;
 - смена режима tenant/standalone не поддерживается.
 
-Подробнее: [технические ограничения](en/three-way-upgrade-plan.md),
+Подробнее: [технические ограничения (на английском)](en/three-way-upgrade-plan.md),
 [контракт миграций](bundled-migration-contract.md),
 [issue #89](https://github.com/RoshihOPM/primarykit/issues/89) и
 [#88](https://github.com/RoshihOPM/primarykit/issues/88) (оба открыты).

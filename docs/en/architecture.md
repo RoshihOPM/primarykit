@@ -36,7 +36,7 @@ For monetary, stock, quota, JWT refresh, legal-hold, and workflow transitions: c
 
 ## Migration and upgrade ownership
 
-The source catalog intentionally ships **model definitions but not reusable Django migration histories**. On first generation, choose modules and Catalog/Inventory schema modes, run `makemigrations`, review, run `migrate`, and commit **generated-client migrations**. Never delete old client migrations or change modes without a reviewed migration strategy.
+For modules with `migration_policy="client"` (most modules with tables) the source catalog intentionally ships **model definitions but not reusable Django migration histories**. The exception is a module whose manifest declares `migration_policy="bundled"` (currently only `tasks`): its reviewed migration history is stored in the catalog, copied as-is and must not be regenerated ([contract](bundled-migration-contract.md)). On first generation, choose modules and Catalog/Inventory schema modes, run `makemigrations` for the client-owned labels (`uv run python -m apps.core.migration_plan` prints them), review, run `migrate`, and commit **generated-client migrations**. Never delete old client migrations or change modes without a reviewed migration strategy.
 
 There is no background upgrade agent. Source changes must be reviewed for every generated client with the offline upgrade report, optional OpenAPI contract diff, release plan and deployment tests.
 

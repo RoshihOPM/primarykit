@@ -10,7 +10,7 @@ The client **owns** its aggregate's `workflow_state` and `workflow_version` (it 
 
 ## Concurrency and audit
 
-The command runs in `transaction.atomic`, locks the target via `select_for_update`, rechecks access, expected version, transition and guards, then uses a conditional update to avoid lost writes. History uses unique `(scope, aggregate_id, version)`; events have a deterministic ID. Invalid transitions, guards, permissions and stale versions fail explicitly.
+The command runs in `transaction.atomic`, locks only the aggregate row via `select_for_update(of=("self",))` (joined tables stay unlocked, so a scope with `select_related()` over a nullable FK is valid), rechecks access, expected version, transition and guards, then uses a conditional update to avoid lost writes. History uses unique `(scope, aggregate_id, version)`; events have a deterministic ID. Invalid transitions, guards, permissions and stale versions fail explicitly. The transaction, the conditional update and history all use the write alias of the scoped queryset, taken from the locking queryset rather than `queryset.db`, which a database router may point at a read replica.
 
 The optional audit hook executes **inside the transaction** and must perform only rollbackable database actions. Send external events through an optional Outbox and require consumer idempotency; history does not automatically publish a message. SQLite does not prove real row-lock behavior — validate with PostgreSQL concurrency tests.
 

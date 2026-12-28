@@ -102,7 +102,7 @@ providers before installing code.
 ```bash
 uv run python scripts/new_project.py ../stats-api --name stats-api --apps statistics
 # Or from a trusted checkout, inside a generated baseline:
-python manage.py install_kit_module statistics --source ../primarykit
+uv run python manage.py install_kit_module statistics --source ../primarykit
 # Or simply copy the folder to apps/statistics/ and restart Django.
 ```
 

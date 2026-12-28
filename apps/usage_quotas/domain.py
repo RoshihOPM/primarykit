@@ -42,10 +42,10 @@ def validate_event_key(key: str) -> str:
 
 
 def validate_window(start: datetime, end: datetime, expires_at: datetime | None) -> None:
-    for value in (start, end, expires_at):
-        if value is not None and (
-            not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
-        ):
+    for value, required in ((start, True), (end, True), (expires_at, False)):
+        if value is None and not required:
+            continue
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise QuotaRuleError("Policy timestamps must be timezone-aware.")
     if start >= end:
         raise QuotaRuleError("Period end must be after period start.")

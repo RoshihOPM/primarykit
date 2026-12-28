@@ -18,8 +18,18 @@ All notable PrimaryKit source changes are described here. Generated clients have
 - PostgreSQL concurrency tests for standalone Inventory.
 - Module upgrade apply modes verify source module bytes against the committed `HEAD` blobs: git-ignored or end-of-line-filtered files in the source checkout are refused instead of being copied and fingerprinted.
 
+- Privacy: a second legal hold with a different reason is refused instead of overwriting the first; `release_legal_hold` now requires the matching `reason` and logs it. Releasing a hold re-queues only requests that were created for automatic execution; manual requests stay manual. `PRIVACY_AUTO_EXECUTION_ENABLED` must be a real boolean, public commands no longer accept `now=`, and manual execution records its actor. No schema change.
+- Search returns only real full-text matches (it filtered on `rank > 0`, so multi-word, phrase and negated queries returned unrelated rows of the same scope). `scope_filters` rejects `None` values and keys containing `__`; NUL in the query text is rejected.
+- Realtime: a dropped database connection no longer disables a worker until restart; server-side failures close with `1011` and are logged by exception type. New per-process caps `REALTIME_MAX_CONNECTIONS` (200), `REALTIME_MAX_CONNECTIONS_PER_USER` (5) and `REALTIME_DB_THREADS` (4); close codes `4429` and `4503`. An open socket closes after a password change.
+- Users, Organizations, RBAC: profile, organization, branch and role updates lock the row and write only validated fields, so an overlapping PATCH can no longer undo a deactivation, a password change or a rename; role delete and role assignment no longer race.
+- Workflows: `advance()` locks only the aggregate row (`of=("self",)`) and uses the write alias under a database router.
+- CSV export neutralizes formulas after embedded `;`, tab or newline and behind Unicode whitespace or fullwidth characters; row-validator errors of more types are wrapped without chaining the cell value.
+- HTTP integrations: stalled error bodies and TLS read errors go through `ProviderTransportError` and the retry rules; per-attempt read deadline; encoded dot segments and backslashes in paths are rejected; `ProviderResponse` repr no longer prints the body.
+- Chat: a malformed attachment `message_id` returns 404 instead of 500. Usage quotas: `period_start=None` raises `QuotaRuleError`.
+- Documentation: commands that failed as written, the quick start (superuser, login, first authenticated request), `DJANGO_NUM_PROXIES` in the operations pages, module catalogs re-derived from manifests (with a test), doctor codes, a troubleshooting page in both languages. Known limitation documented: production Compose and nginx examples do not serve Django admin static files.
+
 ### Changed
-- Django 6.1.3 (security fixes), pytest 9.2.0, ruff 0.17.5.
+- Django 6.1.4 and sqlparse 0.6.1 (security fixes), pytest 9.2.0, ruff 0.17.5.
 
 - Initial measured 75% aggregate commerce-test coverage gate (Orders, Sales, Payments), locked production dependency audit and focused Ruff security checks.
 - Updated RU/EN project status and maintainer runbook with verified `main` ruleset and CI runs (2026-10-22); historical rights review remains open.
@@ -43,7 +53,13 @@ All notable PrimaryKit source changes are described here. Generated clients have
 - Исправлено: входящие вебхуки обрабатывают одинаковые подписанные байты не более одного раза, даже с другим `X-Webhook-Delivery`.
 - Исправлено: `install_kit_module` следует правилам генератора (проверка манифестов ядром клиента, отказ от symlink, только `bundled`-миграции, `module_migration_policies`).
 - Исправлено: сгенерированные клиенты получают собственный CI-workflow вместо урезанной копии исходного; добавлены PostgreSQL-тесты конкурентности standalone Inventory.
-- Django 6.1.3 (исправления безопасности), pytest 9.2.0, ruff 0.17.5.
+- Исправлено (privacy): второй запрет с другой причиной отклоняется, а не затирает первый; `release_legal_hold` требует совпадающую причину и пишет её в журнал. После снятия запрета в очередь возвращаются только заявки, созданные для автоисполнения. `PRIVACY_AUTO_EXECUTION_ENABLED` должен быть настоящим булевым значением. Схема не менялась.
+- Исправлено (search): возвращаются только настоящие полнотекстовые совпадения; `scope_filters` отклоняет `None` и ключи с `__`.
+- Исправлено (realtime): обрыв соединения с БД больше не выводит воркер из строя; серверные сбои закрывают сокет кодом `1011`. Новые лимиты `REALTIME_MAX_CONNECTIONS` (200), `REALTIME_MAX_CONNECTIONS_PER_USER` (5), `REALTIME_DB_THREADS` (4), коды `4429` и `4503`. Открытый сокет закрывается после смены пароля.
+- Исправлено (users, organizations, rbac): обновления блокируют строку и пишут только проверенные поля, поэтому пересекающийся PATCH не откатывает блокировку пользователя, смену пароля или переименование; удаление и назначение роли больше не конфликтуют.
+- Исправлено: `workflows.advance()` блокирует только свою строку; CSV-экспорт обезвреживает формулы после разделителей; HTTP-интеграции корректно обрабатывают зависшие ответы и ошибки TLS; некорректный `message_id` вложения чата даёт 404.
+- Документация: исправлены нерабочие команды, быстрый старт доведён до входа в систему, `DJANGO_NUM_PROXIES` добавлен в страницы по эксплуатации, каталоги модулей сверены с манифестами, добавлена страница с типовыми проблемами. Известное ограничение: примеры Compose и nginx не отдают статику админки Django.
+- Django 6.1.4 и sqlparse 0.6.1 (исправления безопасности), pytest 9.2.0, ruff 0.17.5.
 - Лицензия MIT, двуязычные SECURITY/CONTRIBUTING/Code of Conduct.
 - GitHub-шаблоны, CODEOWNERS и Dependabot.
 - Инструкция по защите main и аудиту Git-истории.

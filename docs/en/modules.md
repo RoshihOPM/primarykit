@@ -2,7 +2,7 @@
 
 **Language:** English · [Русский](../modules.md) · [English index](README.md)
 
-The repository has **38** source apps in `apps/` at the reviewed commit (2026-10-18). The baseline copied into every generated project is **core + users + notifications**. All others are optional; however, individual modules have **hard dependencies** that the generator resolves.
+The repository has **38** source apps in `apps/`. The baseline copied into every generated project is **core + users + notifications**. All others are optional; however, individual modules have **hard dependencies** that the generator resolves.
 
 | Module | Included behavior | Hard dependencies | Optional integrations |
 | --- | --- | --- | --- |
@@ -16,10 +16,10 @@ The repository has **38** source apps in `apps/` at the reviewed commit (2026-10
 | `storage` | Private personal and optional organization files; local/S3 | users, core | organizations, audit |
 | `catalog` | Categories, SKUs, typed attributes; standalone or tenant schema | users | organizations, audit |
 | `inventory` | Warehouses, stock movements, reservations | users | catalog, organizations, audit |
-| `orders` | Owner-scoped order snapshots and cancellation | users | catalog, sales, payments, audit |
-| `sales` | Owner-scoped sale records and voiding | users | orders, payments, inventory, audit |
-| `payments` | PaymentIntent and superuser-only manual reconciliation | users | orders, sales, audit |
-| `statistics` | Authorized, discovered metrics and aggregation | users | catalog, inventory, storage, organizations |
+| `orders` | Owner-scoped order snapshots and cancellation | users | catalog, inventory, sales, payments, statistics, audit |
+| `sales` | Owner-scoped sale records and voiding | users | orders, payments, inventory, statistics, audit |
+| `payments` | PaymentIntent and superuser-only manual reconciliation | users | orders, sales, statistics, audit |
+| `statistics` | Authorized, discovered metrics and aggregation | users | catalog, inventory, storage, organizations, audit |
 | `feature_flags` | Deployment-local opt-in flags, off by default | core | — |
 | `search` | Explicitly scoped PostgreSQL full-text search helper | core | — |
 | `csv_exchange` | Size-limited CSV input / formula-safe output | core | — |
@@ -35,8 +35,9 @@ The repository has **38** source apps in `apps/` at the reviewed commit (2026-10
 | `rate_limit` | Shared Redis auth throttling across workers | core, cache | — |
 | `celery_tasks` | Optional Celery worker adapter / RabbitMQ broker | core | — |
 | `observability` | Request IDs and safe structured HTTP logs | core | — |
-| `chat` | Scope-safe 1:1 conversations, messages, read receipts, attachments | users | organizations, storage, realtime |
+| `chat` | Scope-safe 1:1 conversations, messages, read receipts, attachments | users | organizations, storage, realtime, audit |
 | `realtime` | Opt-in ASGI WebSocket authenticated event transport | users | chat |
+| `listings` | Seller-owned moderated classified ads, public search of published listings, opt-in photos | users | audit, search, storage, organizations |
 | `favorites` | Authenticated bookmarks and bounded private saved searches | listings | — |
 | `kanban` | Owner-private boards, columns, cards, ordered moves | users | audit |
 | `leads` | Owner-private leads with versioned lifecycle | users | audit, organizations |
@@ -48,23 +49,32 @@ The hard/optional columns describe **manifest dependencies**; each optional inte
 
 ## Routes and non-HTTP modules
 
-| Feature | Selected URL prefix / API |
-| --- | --- |
-| Account and authentication | `/api/v1/` |
-| Personal files | `/api/v1/files/` |
-| Organizations | `/api/v1/organizations/` |
-| Standalone Catalog | `/api/v1/catalog/` |
-| Standalone Inventory | `/api/v1/inventory/` |
-| Orders, Sales, Payments | `/api/v1/orders/`, `/api/v1/sales/`, `/api/v1/payments/` |
-| Manual payment reconciliation | `/api/v1/admin/payments/` (superuser) |
-| Statistics | `/api/v1/statistics/` |
-| Listing favorites / saved searches | `/api/v1/favorites/`, `/api/v1/saved-searches/` |
-| Independent CRM APIs | `/api/v1/kanban/`, `/api/v1/leads/`, `/api/v1/contacts/`, `/api/v1/deals/` |
-| CRM pipeline adapter | `/api/v1/crm/pipeline/` |
-| Private chat | `/api/v1/chats/` |
-| WebSocket for one dialogue | `/ws/v1/chats/{dialogue_id}/` (opt-in) |
+| Feature | URL prefix | Registered when |
+| --- | --- | --- |
+| Account and authentication (`users`) | `/api/v1/auth/…`, `/api/v1/users/me/…` | always |
+| User administration (`users`) | `/api/v1/admin/users/` | always |
+| Audit log (`audit`) | `/api/v1/admin/audit/` (superuser) | `audit` installed |
+| Groups and permissions (`rbac`) | `/api/v1/admin/rbac/` (superuser) | `rbac` installed |
+| Personal files (`storage`) | `/api/v1/files/` | `storage` installed |
+| Organization files (`storage`) | `/api/v1/organizations/{org_id}/files/` | `storage` + `organizations` |
+| Organizations, branches, members, invitations | `/api/v1/organizations/…`, `/api/v1/invitations/` | `organizations` installed |
+| Standalone Catalog | `/api/v1/catalog/` | `CATALOG_MODE = "standalone"` |
+| Tenant Catalog | `/api/v1/organizations/{org_id}/catalog/` | `CATALOG_MODE = "tenant"` + `organizations` |
+| Standalone Inventory | `/api/v1/inventory/` | `INVENTORY_MODE = "standalone"` |
+| Tenant Inventory | `/api/v1/organizations/{org_id}/inventory/` | `INVENTORY_MODE = "tenant"` + `catalog` + `organizations` |
+| Listings | `/api/v1/listings/` | `listings` installed |
+| Listing favorites / saved searches | `/api/v1/favorites/`, `/api/v1/saved-searches/` | `favorites` installed |
+| Independent CRM APIs | `/api/v1/kanban/`, `/api/v1/leads/`, `/api/v1/contacts/`, `/api/v1/deals/` | the respective module |
+| CRM pipeline adapter | `/api/v1/crm/pipeline/` | `crm_pipeline` installed |
+| Orders, Sales, Payments | `/api/v1/orders/`, `/api/v1/sales/`, `/api/v1/payments/` | the respective module |
+| Manual payment reconciliation | `/api/v1/admin/payments/` (superuser) | `payments` installed |
+| Personal statistics | `/api/v1/statistics/` | `statistics` installed |
+| Organization statistics | `/api/v1/organizations/{org_id}/statistics/` | `statistics` + `organizations` |
+| System statistics | `/api/v1/admin/statistics/` (superuser) | `statistics` installed |
+| Private chat | `/api/v1/chats/` | `chat` installed |
+| WebSocket for one dialogue | `/ws/v1/chats/{dialogue_id}/` | `realtime` + `chat`, opt-in (`REALTIME_ENABLED`) |
 
-Organizations + tenant modes use scoped organization URLs for Catalog and Inventory. Sessions use `/api/v1/users/me/sessions/`, `/api/v1/users/me/sessions/revoke-all/`, auth refresh and logout endpoints. See [device sessions](../device-sessions.md).
+The prefixes come from each `apps/<name>/manifest.py`; a tenant-mode project registers the organization-scoped Catalog/Inventory prefixes **instead of** the standalone ones. Sessions use `/api/v1/users/me/sessions/`, `/api/v1/users/me/sessions/revoke-all/`, auth refresh and logout endpoints. See [device sessions](../device-sessions.md).
 
 **No public HTTP CRUD endpoint is automatically exposed** by Workflows, Usage Quotas, Privacy Retention, Tasks, Outbox, Redis, Celery or the CLI scaffold. Those features are invoked by trusted client-owned application code.
 

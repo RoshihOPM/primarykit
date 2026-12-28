@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import generics, mixins, status, viewsets
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -37,6 +37,23 @@ from .sessions import (
     revoke_one,
 )
 from .throttles import AccountRateThrottle
+
+
+def lock_serializer_user(serializer):
+    """Swap the request-time (stale) user for the row locked in this transaction.
+
+    Same first lock as login/refresh/logout/password change: the User row.
+
+    FOR NO KEY UPDATE: writers of the row still exclude each other, but the lock
+    does not block the FOR KEY SHARE a foreign-key check takes. A plain FOR UPDATE
+    deadlocks two administrators editing each other, because each then inserts an
+    audit row that references its own (locked by the other) user row as the actor.
+    """
+    user = User.objects.select_for_update(no_key=True).filter(pk=serializer.instance.pk).first()
+    if user is None:
+        raise NotFound()
+    serializer.instance = user
+    return user
 
 
 class RegistrationView(generics.CreateAPIView):
@@ -148,7 +165,8 @@ class MeView(generics.RetrieveUpdateAPIView):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        old = {field: getattr(serializer.instance, field) for field in ("first_name", "last_name")}
+        locked = lock_serializer_user(serializer)
+        old = {field: getattr(locked, field) for field in ("first_name", "last_name")}
         user = serializer.save()
         changed = {
             field: {"before": old[field], "after": getattr(user, field)}
@@ -210,7 +228,8 @@ class AdminUserViewSet(
     @transaction.atomic
     def perform_update(self, serializer):
         fields = ("first_name", "last_name", "is_active")
-        previous = {field: getattr(serializer.instance, field) for field in fields}
+        locked = lock_serializer_user(serializer)
+        previous = {field: getattr(locked, field) for field in fields}
         user = serializer.save()
         changes = {
             field: {"before": previous[field], "after": getattr(user, field)}

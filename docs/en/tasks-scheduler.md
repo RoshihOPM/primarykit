@@ -30,7 +30,7 @@ A second registration of the **same** configuration is idempotent and does not r
 
 ## Deployment processes
 
-After generating and committing your client migration for `tasks`, run the dispatcher and worker as separate processes:
+The scheduler tables are part of the bundled `tasks` migration history (`migration_policy="bundled"`), which is copied with the module: in a new project plain `migrate` is enough, and you must **not** run `makemigrations tasks`. Clients that generated their own `tasks` migration before the bundled history existed follow the [bundled migration contract](bundled-migration-contract.md) first. Then run the dispatcher and worker as separate processes:
 
 ```bash
 uv run python manage.py run_schedule_dispatcher --batch-size 100 --poll-seconds 10

@@ -6,7 +6,7 @@ PrimaryKit — **одноразовый источник копируемых ф
 
 - Собственные `apps/`, `config/`, `pyproject.toml`, `uv.lock`, Docker, CI, окружения и git-история.
 - **Нет** импортов вида `from primarykit...`, `import primarykit` в runtime, package/runtime dependency `primarykit`, скрытых URL/API вызовов в конструктор.
-- `primarykit-origin.json` — только необязательное происхождение исходников, его можно удалить. Это не версия клиентского продукта и не контракт обновления.
+- `primarykit-origin.json` не нужен в runtime: Django его не читает, и backend запускается без него. Но в нём хранятся отпечатки файлов модулей, ссылки на коммиты источника, политики миграций и зафиксированные режимы схемы Catalog/Inventory. Если его удалить, пропадёт поддержка обновлений (`cli upgrade` и `scripts/module_upgrade.py` без него не запускаются) и doctor перестанет обнаруживать смену режима схемы (`schema_mode_changed`). Это не версия клиентского продукта.
 - Каждый проект создаёт, ревьюит и коммитит **собственную историю миграций**. База клиента никогда не управляется каталогом.
 - Любое обновление скопированного исходника выполняется вручную в **клиентском репозитории**: сравнить diff, учесть кастомизации, миграции, тесты, собственный PR и release.
 - Можно полностью переделывать модули, удалять ненужные и добавлять бизнесовые приложения. Общей схемы Order/Payment/Inventory для всех компаний **не существует**.
@@ -21,8 +21,8 @@ Users/Auth, Storage, Notifications, Audit, RBAC и Core — технически
 
 ```bash
 cd ../my-api
-python -m apps.core.doctor --strict
-python -m apps.core.doctor --json
+uv run python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --json
 uv sync --locked --all-groups
 uv run python manage.py check --settings=config.settings.test
 uv run pytest

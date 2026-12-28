@@ -11,7 +11,7 @@ When a mode-owning module is installed later, the installer pins the current
 setting. Clients created earlier without `schema_modes` continue to work,
 but must review their effective profile before opting into a source upgrade.
 
-**Versioned migration history is not shipped yet.** Do not copy an upstream
+**Versioned migration history for Catalog and Inventory is not shipped yet** (the only bundled history in the catalog is `tasks`, which has no schema profiles). Do not copy an upstream
 tenant migration to a standalone client. The remaining #88 milestone must:
 - Make separate reviewed and immutable migration graphs for both schema profiles,
   including dependent migration edges and the custom user model.

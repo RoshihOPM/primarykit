@@ -8,8 +8,8 @@ framework. Do not ask an agent to copy every optional module into a client.
 ```bash
 uv run python scripts/new_project.py ../client-api --name client-api --preset crm --apps workflows
 cd ../client-api
-python -m apps.core.agent_context --format markdown > agent-brief.md
-python -m apps.core.doctor --strict
+uv run python -m apps.core.agent_context --format markdown > agent-brief.md
+uv run python -m apps.core.doctor --strict
 ```
 
 The agent brief is read-only and offline: it includes currently installed

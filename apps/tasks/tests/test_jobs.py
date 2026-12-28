@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.tasks.domain import retry_seconds, validate_job
 from apps.tasks.models import BackgroundJob
-from apps.tasks.services import claim_next, complete, enqueue, run_next
+from apps.tasks.services import claim_next, complete, enqueue, job_exists, run_next
 
 RESULTS = []
 HANDLERS = {
@@ -165,3 +165,14 @@ def test_no_worker_handler_by_default():
     assert settings.BACKGROUND_JOB_HANDLERS == {}
     with pytest.raises(ValueError, match="Unknown"):
         enqueue(code="test.ok", payload={})
+
+
+@pytest.mark.django_db
+@override_settings(BACKGROUND_JOB_HANDLERS=HANDLERS)
+def test_job_exists_selector_matches_the_whole_identity():
+    assert not job_exists(namespace="org:1", code="test.ok", idempotency_key="req-1")
+    enqueue(code="test.ok", payload={"item": 1}, idempotency_key="req-1", namespace="org:1")
+    assert job_exists(namespace="org:1", code="test.ok", idempotency_key="req-1")
+    assert not job_exists(namespace="org:2", code="test.ok", idempotency_key="req-1")
+    assert not job_exists(namespace="org:1", code="test.fail", idempotency_key="req-1")
+    assert not job_exists(namespace="org:1", code="test.ok", idempotency_key="req-2")

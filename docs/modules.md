@@ -3,7 +3,7 @@
 **Язык:** Русский · [English](en/modules.md) · [Оглавление](README.md)
 
 
-PrimaryKit распознаёт любую доверенную папку `apps/<name>/` с `__init__.py`, `apps.py` и `manifest.py`. Модуль включается автоматически, если его обязательные зависимости установлены. Для новых приложений можно использовать `python manage.py install_kit_module <name> --source ../primarykit`.
+PrimaryKit распознаёт любую доверенную папку `apps/<name>/` с `__init__.py`, `apps.py` и `manifest.py`. Модуль включается автоматически, если его обязательные зависимости установлены. Для новых приложений можно использовать `uv run python manage.py install_kit_module <name> --source ../primarykit`.
 
 ## Что можно подключить
 
@@ -32,7 +32,7 @@ PrimaryKit распознаёт любую доверенную папку `apps
 | `rbac` | Django Groups/Permissions | users | — |
 | `audit` | Неизменяемый журнал | users | — |
 | `storage` | Приватные личные/корпоративные файлы | users, core | organizations, audit |
-| `chat` | Приватные 1:1-диалоги, receipts и TTL | users | organizations, storage, realtime |
+| `chat` | Приватные 1:1-диалоги, receipts и TTL | users | organizations, storage, realtime, audit |
 | `realtime` | Опциональный WebSocket ASGI adapter, PostgreSQL event cursor | users | chat |
 | `catalog` | Категории, товары, атрибуты | users | organizations, audit |
 | `listings` | Публичные объявления, продавец, модерация, статусы | users | audit, search, storage, organizations |
@@ -43,43 +43,51 @@ PrimaryKit распознаёт любую доверенную папку `apps
 | `deals` | Независимые сделки и стадии продаж | users | audit |
 | `crm_pipeline` | Опциональная атомарная проекция Deals → Kanban | deals, kanban | — |
 | `inventory` | Склады, SKU, остатки и резервы | users | catalog, organizations, audit |
-| `statistics` | Read-only метрики установленных модулей | users | catalog, inventory, storage, organizations |
-| `orders` | Снимок состава заказа, статус | users | catalog, sales, payments, audit |
-| `sales` | Учёт продажи, аннулирование | users | orders, payments, inventory, audit |
-| `payments` | Намерение оплаты и сверка | users | orders, sales, audit |
+| `statistics` | Read-only метрики установленных модулей | users | catalog, inventory, storage, organizations, audit |
+| `orders` | Снимок состава заказа, статус | users | catalog, inventory, sales, payments, statistics, audit |
+| `sales` | Учёт продажи, аннулирование | users | orders, payments, inventory, statistics, audit |
+| `payments` | Намерение оплаты и сверка | users | orders, sales, statistics, audit |
 
 * `users`, `core` и `notifications` уже входят в каждый проект. Все не перечисленные в колонке обязательных интеграций модули могут работать друг без друга.
 
 ## Основные API
 
-| Имя | URL prefix | Роль |
+| Имя | URL prefix | Когда регистрируется / роль |
 | --- | --- | --- |
-| Users | `/api/v1/` | JWT/аккаунт |
-| Storage | `/api/v1/files/` | Личные файлы |
+| Users | `/api/v1/auth/…`, `/api/v1/users/me/…` | Всегда; JWT/аккаунт |
+| Users admin | `/api/v1/admin/users/` | Всегда; администрирование пользователей |
+| Audit | `/api/v1/admin/audit/` | `audit`; журнал действий, только суперпользователь |
+| RBAC | `/api/v1/admin/rbac/` | `rbac`; группы и права, только суперпользователь |
+| Storage | `/api/v1/files/` | `storage`; личные файлы |
+| Storage (организация) | `/api/v1/organizations/{org_id}/files/` | `storage` + `organizations`; файлы организации |
+| Organizations | `/api/v1/organizations/…`, `/api/v1/invitations/` | `organizations`; компании, филиалы, участники, приглашения |
+| Catalog | `/api/v1/catalog/` | `CATALOG_MODE = "standalone"` |
+| Catalog (tenant) | `/api/v1/organizations/{org_id}/catalog/` | `CATALOG_MODE = "tenant"` + `organizations` |
+| Inventory | `/api/v1/inventory/` | `INVENTORY_MODE = "standalone"` |
+| Inventory (tenant) | `/api/v1/organizations/{org_id}/inventory/` | `INVENTORY_MODE = "tenant"` + `catalog` + `organizations` |
+| Listings | `/api/v1/listings/` | Публичные опубликованные, приватные черновики |
+| Favorites | `/api/v1/favorites/` | Приватные закладки опубликованных объявлений |
+| Saved searches | `/api/v1/saved-searches/` | `favorites`; приватные сохранённые поиски |
 | Kanban | `/api/v1/kanban/` | Владелец |
 | Leads | `/api/v1/leads/` | Владелец |
 | Contacts | `/api/v1/contacts/` | Владелец |
 | Deals | `/api/v1/deals/` | Владелец |
 | CRM Pipeline | `/api/v1/crm/pipeline/` | Владелец |
-| Chat | `/api/v1/chats/` | Участники приватного диалога |
-| Realtime | `/ws/v1/chats/{dialogue_id}/` | Только участники при явном включении |
-| Organizations | `/api/v1/organizations/` | Организации |
-| Catalog | `/api/v1/catalog/` | Standalone |
-| Listings | `/api/v1/listings/` | Публичные опубликованные, приватные черновики |
-| Favorites | `/api/v1/favorites/` | Приватные закладки опубликованных объявлений |
-| Saved searches | `/api/v1/saved-searches/` | Приватные сохранённые поиски |
-| Inventory | `/api/v1/inventory/` | Standalone |
 | Orders | `/api/v1/orders/` | Пользователь |
 | Sales | `/api/v1/sales/` | Пользователь |
 | Payments | `/api/v1/payments/` | Пользователь |
 | Payments manual reconcile | `/api/v1/admin/payments/` | Только суперпользователь |
-| Statistics | `/api/v1/statistics/` | Только доступные метрики |
+| Statistics | `/api/v1/statistics/` | Личные метрики |
+| Statistics (организация) | `/api/v1/organizations/{org_id}/statistics/` | `statistics` + `organizations` |
+| Statistics (система) | `/api/v1/admin/statistics/` | Только суперпользователь |
+| Chat | `/api/v1/chats/` | Участники приватного диалога |
+| Realtime | `/ws/v1/chats/{dialogue_id}/` | `realtime` + `chat`; только участники при явном включении (`REALTIME_ENABLED`) |
 
 Workflows не предоставляет публичных API маршрутов — клиент реализует API и разрешения для своего агрегата. [Подробнее](workflows.md).
 
 Usage Quotas предоставляет только серверные сервисы, без публичного API выдачи квот. Tasks, Cache и Celery не создают публичных API маршрутов; Celery и Redis не устанавливаются в клиенте автоматически. Tasks не создаёт публичных API маршрутов: `enqueue` вызывается только из доверенного кода приложения; worker запускается отдельно.
 
-Доступные маршруты можно увидеть после старта в Swagger `/api/docs/` (DEBUG). Если Organizations и нужные приложения включены в **tenant** режиме, Catalog и Inventory регистрируют корпоративные префиксы `/api/v1/organizations/{org_id}/catalog/` и `inventory/`. Statistics также имеет tenant и system API.
+Доступные маршруты можно увидеть после старта в Swagger `/api/docs/` (DEBUG). Префиксы берутся из `apps/<name>/manifest.py`. В **tenant**-режиме Catalog и Inventory регистрируют корпоративные префиксы **вместо** standalone-префиксов.
 
 ## Подходы к сборке
 

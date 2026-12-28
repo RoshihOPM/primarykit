@@ -5,10 +5,10 @@ fingerprints in `primarykit-origin.json`. These are audit metadata, not runtime
 dependencies. Generate from a trusted Git checkout and retain its full history.
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client --three-way-plan --json
+uv run python scripts/module_upgrade.py --source . --project ../client --three-way-plan --json
 # Work on the CLIENT repository; start with committed changes and a feature branch.
 git -C ../client switch -c chore/primarykit-module-upgrade
-python scripts/module_upgrade.py --source . --project ../client --apply-three-way --json
+uv run python scripts/module_upgrade.py --source . --project ../client --apply-three-way --json
 git -C ../client diff --check
 git -C ../client diff
 # Commit the client changes, run pytest/PostgreSQL CI, and open a client PR.
@@ -36,7 +36,7 @@ Contract and schema changes stay refused unless a human has already placed
 them in the client branch and names the module:
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client --apply-three-way \
+uv run python scripts/module_upgrade.py --source . --project ../client --apply-three-way \
   --accept-reviewed MODULE... [--merged-path MODULE/PATH]... \
   [--keep-client-migrations MODULE...]
 ```
