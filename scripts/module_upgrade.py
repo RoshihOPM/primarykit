@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -378,6 +379,10 @@ def main(argv: list[str] | None = None) -> int:
     ) and not args.apply_three_way:
         parser.error("Reviewed acceptance options require --apply-three-way")
     if args.apply_three_way:
+        # Run as a script, only scripts/ is on sys.path; the package lives one level up.
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.append(root)
         from scripts.apply_module_upgrade import apply_three_way_updates
 
         result = apply_three_way_updates(
