@@ -222,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [2026-10-21-provenance, 2026-10-21-three-way, 2026-10-22-cli-sdk]
+        baseline: [2026-10-21-provenance, 2026-10-21-three-way, 2026-10-22-cli-sdk, v0.1.0-alpha.1]
     services:
       postgres:
         image: postgres:17-alpine
