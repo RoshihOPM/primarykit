@@ -12,6 +12,7 @@ from apps.core.audit import record_audit_event
 
 from .models import Branch, BranchAccess, Invitation, Membership, Organization
 from .permissions import get_active_membership, require_branch_access, require_org_role
+from .policy import TenantPolicy
 from .serializers import (
     BranchAccessSerializer,
     BranchSerializer,
@@ -74,9 +75,10 @@ class OrganizationDetailView(generics.RetrieveUpdateAPIView):
 
     @transaction.atomic
     def perform_update(self, serializer):
-        require_org_role(
-            user=self.request.user, organization=serializer.instance, roles=ADMIN_ROLES
-        )
+        # Organization row lock first (as in services.py), then the role check, so a
+        # concurrent demotion or deactivation is seen before this write commits.
+        policy = locked_admin_policy(self.request, serializer.instance.pk)
+        serializer.instance = policy.organization
         org = serializer.save()
         record_audit_event(
             actor=self.request.user,
@@ -91,6 +93,17 @@ def organization_for(request, org_id):
     return org, get_active_membership(user=request.user, organization=org)
 
 
+def locked_admin_policy(request, org_id):
+    """Authorize an owner/admin command under the Organization row lock.
+
+    Must run inside transaction.atomic(). Lock order everywhere in this app:
+    Organization, then Membership/Invitation/Branch rows.
+    """
+    policy = TenantPolicy.resolve(user=request.user, organization_id=org_id, lock=True)
+    policy.require_roles(ADMIN_ROLES)
+    return policy
+
+
 class BranchListCreateView(APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -103,8 +116,7 @@ class BranchListCreateView(APIView):
 
     @transaction.atomic
     def post(self, request, org_id):
-        org, _ = organization_for(request, org_id)
-        require_org_role(user=request.user, organization=org, roles=ADMIN_ROLES)
+        org = locked_admin_policy(request, org_id).organization
         serializer = BranchSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         branch = serializer.save(organization=org)
@@ -128,9 +140,10 @@ class BranchDetailView(APIView):
 
     @transaction.atomic
     def patch(self, request, org_id, branch_id):
-        org, _ = organization_for(request, org_id)
-        require_org_role(user=request.user, organization=org, roles=ADMIN_ROLES)
-        branch = get_object_or_404(Branch, pk=branch_id, organization=org, is_active=True)
+        org = locked_admin_policy(request, org_id).organization
+        branch = get_object_or_404(
+            Branch.objects.select_for_update(), pk=branch_id, organization=org, is_active=True
+        )
         serializer = BranchSerializer(branch, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         branch = serializer.save()

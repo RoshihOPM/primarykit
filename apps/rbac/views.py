@@ -3,7 +3,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from rest_framework import mixins, status, viewsets
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -18,6 +18,17 @@ from .serializers import (
     UserRolesSerializer,
     assignable_permissions,
 )
+
+
+def lock_role(role_id):
+    """Row-lock one role; assignment, rename and delete all serialize on it.
+
+    Lock order: User (assignment only), then Group rows in primary-key order.
+    """
+    role = Group.objects.select_for_update().filter(pk=role_id).first()
+    if role is None:
+        raise NotFound()
+    return role
 
 
 class RoleViewSet(viewsets.ModelViewSet):
@@ -49,7 +60,7 @@ class RoleViewSet(viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
-        instance = serializer.instance
+        instance = serializer.instance = lock_role(serializer.instance.pk)
         old_name = instance.name
         old_codes = sorted(
             f"{p.content_type.app_label}.{p.codename}"
@@ -75,6 +86,9 @@ class RoleViewSet(viewsets.ModelViewSet):
             )
 
     def perform_destroy(self, instance):
+        # Count assignments only after locking: an assignment commits either
+        # before this lock (delete refused) or after it (assignment refused).
+        instance = lock_role(instance.pk)
         if not can_remove_role(assigned_user_count=instance.user_set.count()):
             raise ValidationError({"detail": _("Cannot delete a role assigned to users.")})
         role_id = instance.pk
@@ -116,8 +130,14 @@ class UserRolesView(APIView):
         user = get_object_or_404(User.objects.select_for_update(), pk=user_id)
         serializer = UserRolesSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        requested = [role.pk for role in serializer.validated_data["role_ids"]]
+        # Lock the roles too (after the user, in pk order) and re-check them: a
+        # role deleted since validation must be refused, not silently dropped.
+        roles = list(Group.objects.select_for_update().filter(pk__in=requested).order_by("pk"))
+        if len(roles) != len(requested):
+            raise ValidationError({"role_ids": [_("Unknown role ID.")]})
         before = sorted(user.groups.values_list("pk", flat=True))
-        user.groups.set(serializer.validated_data["role_ids"])
+        user.groups.set(roles)
         after = sorted(user.groups.values_list("pk", flat=True))
         if before != after:
             record_audit_event(
