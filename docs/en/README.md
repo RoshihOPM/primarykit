@@ -6,7 +6,7 @@ This is the English-language guide to the **implemented source catalog**, verifi
 
 ## Read in order
 
-1. [Quick start and migrations](getting-started.md)
+1. [Quick start and migrations](getting-started.md) · [Troubleshooting](troubleshooting.md)
 2. [Module catalog, dependencies and URLs](modules.md)
 3. [Architecture, ownership and compatibility](architecture.md)
 4. [Implemented capabilities and feature limits](features.md)
@@ -17,14 +17,24 @@ This is the English-language guide to the **implemented source catalog**, verifi
 
 [Shared tenant permissions](tenant-permissions.md) · [Workflows](workflows.md) · [Tasks scheduler](tasks-scheduler.md) · [Device sessions](device-sessions.md) · [Usage quotas](usage-quotas.md) · [Chat / Realtime](chat-realtime.md) · [Privacy retention](privacy-retention.md) · [Module scaffold](module-scaffold.md)
 
+## More English guides
+
+| Area | Guides |
+| --- | --- |
+| CLI and frontend SDK | [CLI and TypeScript SDK](cli-typescript-sdk.md) |
+| Upgrading copied modules | Start with [Updating copied modules safely](module-updates.md), then the [three-way upgrade plan](three-way-upgrade-plan.md) |
+| Migrations | [Migration lifecycle](migration-lifecycle.md), [bundled migration contract](bundled-migration-contract.md), [Catalog/Inventory schema profiles](schema-migration-compatibility.md) |
+| CRM and classifieds | [CRM starter](crm-starter.md), [Kanban](kanban.md), [Favorites and saved searches](favorites.md) |
+| Quality | [PostgreSQL CI for generated clients](ci-quality.md) |
+
 ## Reference documentation by topic
 
 The following detailed documents are in the source-level `docs/` directory; some are in Russian, some in English. The English guides above describe the same current features.
 
 | Area | Detailed source reference |
 | --- | --- |
-| Generator, CLI, onboarding | [Project generator](../project-generator.md), [module scaffold](../module-scaffold.md), [module upgrades](../module-upgrades.md), [project doctor](../doctor.md), [OpenAPI compatibility](../api-compatibility.md) |
-| Independent clients | [Independent projects](../independent-projects.md), [manifest compatibility](../module-compatibility.md), [module development](../module-development.md) |
+| Generator, CLI, onboarding | [Project generator](../project-generator.md), [module scaffold](../module-scaffold.md), [updating copied modules](module-updates.md) (start here for upgrades; the [upgrade report reference](../module-upgrades.md) and the [upgrade safety contract](../module-upgrade-safety-contract.md) have the details), [project doctor](../doctor.md), [OpenAPI compatibility](../api-compatibility.md) |
+| Independent clients | [Independent projects](../independent-projects.md), [manifest compatibility](../module-compatibility.md), [module development](../module-development.md), [optional code-quality tools](../code-quality-tools.md) |
 | Authentication / tenants | [Users](../users-architecture.md), [sessions](../device-sessions.md), [Organizations](../organizations-architecture.md), [RBAC](../rbac-architecture.md), [API keys](../api-keys.md) |
 | Business contexts | [Catalog](../catalog-architecture.md), [Inventory](../inventory-architecture.md), [commerce](../commerce-architecture.md), [Storage](../storage-architecture.md), [Statistics](../statistics-architecture.md) |
 | Async / integration | [Tasks and scheduling](../tasks-architecture.md), [Outbox](../outbox-architecture.md), [webhooks](../webhooks.md), [Celery](../celery-rabbitmq.md), [Chat / realtime](../chat-realtime.md) |

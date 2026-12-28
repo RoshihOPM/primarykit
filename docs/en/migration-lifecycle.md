@@ -43,10 +43,10 @@ replaced or applied automatically. See the
 ## Safe assessment workflow
 
 ```bash
-python -m apps.core.migration_plan
-python scripts/migration_adoption.py --source . --project ../client-api
+uv run python -m apps.core.migration_plan
+uv run python scripts/migration_adoption.py --source . --project ../client-api
 # Optional, explicit DB ledger inspection; run with a read-only DB user.
-DATABASE_URL=postgresql://... python scripts/migration_adoption.py \
+DATABASE_URL=postgresql://... uv run python scripts/migration_adoption.py \
   --source . --project ../client-api --verify-postgres --strict
 ```
 

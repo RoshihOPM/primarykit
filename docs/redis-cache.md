@@ -15,7 +15,7 @@ uv add 'redis>=8,<9'
 cp .env.example .env
 # выставить REDIS_CACHE_ENABLED=true, REDIS_CACHE_KEY_PREFIX=catalog-api-dev
 docker compose -f compose.yaml -f compose.redis.yaml up -d --build
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
 ```
 
 Redis создаётся только при вызове фабрики, подключение — при первой сетевой команде. Если Redis выключен или пакет не установлен, фабрика выдаёт явную ошибку, **не возвращает автоматически локальный кэш**. Другие модули и API Django работают без Redis.

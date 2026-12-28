@@ -5,7 +5,7 @@ Generate a standalone Django backend:
 ```bash
 uv run python scripts/new_project.py ../my-crm --name my-crm --preset crm
 cd ../my-crm
-uv run python manage.py makemigrations users audit storage organizations tasks kanban leads contacts deals crm_pipeline
+uv run python manage.py makemigrations users audit storage organizations kanban leads contacts deals crm_pipeline
 uv run python manage.py migrate
 ```
 
@@ -71,11 +71,16 @@ no asynchronous projection or external event processing occurs.
 - No associations among standalone Lead, Deal, Contact and Card; only the optional
   CRM Pipeline adapter maps a Deal to a Card. Other business associations belong
   to the generated client.
-- No organization-wide permissions, assignees, custom fields, drag-and-drop
+- No organization-wide permissions, no assignees on Deals, Contacts or Kanban cards
+  (only a Lead has the optional `assigned_to` described above, and it grants no
+  access), no custom fields, drag-and-drop
   frontend, background automation, revenue accounting or pipeline reports.
 - No hard delete endpoints: personal-data deletion/export and retention policies
   must be implemented per deployed client's legal obligations.
 - Kanban's same-board integrity is enforced by the supplied API/service, not
   by a cross-table SQL CHECK constraint; bypassing services is unsupported.
 - Values in Deals are not payment settlement, invoices, nor bank transactions.
-- Copy-based modules ship no reusable migrations. Generate and commit your own.
+- The CRM modules ship no reusable migrations (`migration_policy="client"`):
+  generate and commit your own. Of the modules in the `crm` preset only `tasks`
+  ships a bundled history, which `migrate` applies as-is; never run
+  `makemigrations tasks`.

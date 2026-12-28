@@ -31,7 +31,24 @@ uv run python manage.py runserver
 
 Open `/health/live/` and `/api/docs/` (Swagger in local/debug mode). On Windows PowerShell use `Copy-Item .env.example .env`. Set a unique local `DJANGO_SECRET_KEY` and inspect `DATABASE_URL`; never commit real secrets.
 
-**Commit the generated `apps/*/migrations/` files to the new client's Git repository.** The original source catalog intentionally has no migration history to reuse. Do not delete or regenerate existing production migrations during an upgrade.
+**Commit the generated `apps/*/migrations/` files to the new client's Git repository.** The source catalog ships no migration history for modules with `migration_policy="client"`; the only exception is `tasks` (`migration_policy="bundled"`), whose reviewed history is copied as-is and must not be regenerated. Do not delete or regenerate existing production migrations during an upgrade.
+
+### First authenticated request
+
+`createsuperuser` asks for an email and a password. That is how you get the first account: **public registration is disabled by default**, and `POST /api/v1/auth/register/` answers 403 `Public registration is disabled.` until you set `ALLOW_PUBLIC_REGISTRATION=true` in `.env` (enable it only after configuring email verification and abuse prevention).
+
+The API uses JWT. In a second terminal, while `runserver` is running:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login/ \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.test","password":"<your password>"}'
+# -> {"refresh":"...","access":"..."}
+curl http://127.0.0.1:8000/api/v1/users/me/ -H 'Authorization: Bearer <access token>'
+# -> {"id":"...","email":"admin@example.test","email_verified":true,...}
+```
+
+The same request without the `Authorization` header returns 401. If something fails, see [troubleshooting](troubleshooting.md).
 
 ## 2. Generate a backend with business modules
 
@@ -42,6 +59,7 @@ uv run python scripts/new_project.py ../shop-api --name shop-api \
 cd ../shop-api
 cp .env.example .env
 docker compose up -d db
+uv sync --locked --all-groups
 uv run python manage.py makemigrations users catalog inventory orders sales payments audit
 uv run python manage.py migrate
 uv run python -m apps.core.doctor --strict
@@ -58,22 +76,41 @@ The generator resolves mandatory dependencies. It will not silently install opti
 # Source repository only:
 uv run python scripts/new_project.py --list-presets
 uv run python scripts/new_project.py ../preview --name preview-api --preset marketplace --dry-run
-python scripts/module_scaffold.py create reviews --requires users --dry-run
-python scripts/module_scaffold.py graph --format dot > module-graph.dot
+uv run python scripts/module_scaffold.py create reviews --requires users --dry-run
+uv run python scripts/module_scaffold.py graph --format dot > module-graph.dot
 ```
 
 Presets choose a set of copied features; inspect the CLI output and selected modules before using them as a client architecture. Dry-run must not create the target directory. The scaffold creates `apps/<name>/manifest.py`, an AppConfig and starter tests **in the source catalog**; it is absent from generated client repos and contains no business code.
 
-Read [generator details](../project-generator.md), [scaffold](../module-scaffold.md) and [dependency graph](modules.md).
+Read [generator details](../project-generator.md), [scaffold](module-scaffold.md) and [dependency graph](modules.md).
+
+### Running the source catalog itself (maintainers only)
+
+> **Use a separate throwaway clone.** `makemigrations` leaves untracked files in `apps/*/migrations/`. While they exist the generator treats `apps/` as dirty: new projects get `source_commit: null` and empty `module_source_refs` in `primarykit-origin.json`, so their later three-way upgrades need manual review. Never generate client projects from a clone where you ran these commands, and never commit those migrations to the catalog.
+
+```bash
+git clone https://github.com/RoshihOPM/primarykit.git primarykit-dev
+cd primarykit-dev
+cp .env.example .env
+uv sync --locked
+docker compose up -d db
+# Labels of every module with client-owned migrations, derived from the manifests:
+uv run python -m apps.core.migration_plan
+uv run python manage.py makemigrations $(uv run python -m apps.core.migration_plan)
+uv run python manage.py migrate
+uv run python manage.py runserver
+```
+
+Do not type the labels by hand: the catalog has 23 modules with client-owned models and the list changes. `tasks` is not in it; its bundled migrations are already in the repository and are applied by plain `migrate`.
 
 ## 4. Add a trusted module to an existing generated project
 
 ```bash
 cd ../my-api
-python manage.py install_kit_module orders --source ../primarykit --dry-run
-python manage.py install_kit_module orders --source ../primarykit
-python manage.py makemigrations orders
-python manage.py migrate
+uv run python manage.py install_kit_module orders --source ../primarykit --dry-run
+uv run python manage.py install_kit_module orders --source ../primarykit
+uv run python manage.py makemigrations orders
+uv run python manage.py migrate
 ```
 
 This command copies the required module closure from **trusted** source and does not overwrite an existing module. For generated clients with provenance metadata, it atomically records initial SHA-256 file snapshots for each newly installed module. Recheck the schema, routes, access policies and tests before deploying. **Commit the generated migrations: the client's CI only checks them (`makemigrations --check --dry-run`) and never generates them.** Installing into arbitrary third-party Django projects is not a supported promise.
@@ -101,4 +138,4 @@ uv run pytest
 
 The doctor is a static offline check; it does not test database transactions or deployment security. For modules involving payments, tenant access, concurrency, realtime, legal retention or a scheduler, run their PostgreSQL integration tests and perform a deployment-specific review.
 
-See [production checklist](operations.md), [architecture](architecture.md), and [module catalog](modules.md).
+See [troubleshooting](troubleshooting.md), [production checklist](operations.md), [architecture](architecture.md), and [module catalog](modules.md).

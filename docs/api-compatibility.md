@@ -4,7 +4,7 @@ Breaking HTTP interface changes can silently break copied client projects.
 The source-only CLI checks two DRF OpenAPI 3.x **JSON** files:
 
 ```bash
-python scripts/contract_check.py before.json after.json --fail-on-breaking --json
+uv run python scripts/contract_check.py before.json after.json --fail-on-breaking --json
 ```
 
 Generate baseline/current specs in the client codebase and retain the former

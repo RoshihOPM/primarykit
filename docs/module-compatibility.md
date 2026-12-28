@@ -25,7 +25,7 @@ PrimaryKit распространяет исходный код, а не уст�
 1. Сравнить исходные файлы из выбранного тега/коммита с клиентскими кастомизациями; описать затронутые контракты и security-impact.
 2. Подготовить отдельный клиентский PR, без перезаписывания местной бизнес-логики и миграций.
 3. При изменении моделей создать новые миграции, проверить SQL/план обновления, backup, возврат и совместимость со старым кодом.
-4. Проверить `uv sync --locked --all-groups`, `python -m apps.core.doctor --strict`, Ruff, pytest и PostgreSQL concurrency/IDOR-интеграцию для затронутых модулей.
+4. Проверить `uv sync --locked --all-groups`, `uv run python -m apps.core.doctor --strict`, Ruff, pytest и PostgreSQL concurrency/IDOR-интеграцию для затронутых модулей.
 5. Провести rollback/release review и отдельно согласовать production migration/deploy.
 
 Нельзя обещать upgrade-safe перенос между `standalone` и `tenant` режимами Catalog/Inventory без отдельного плана миграции данных. Нельзя распространять типовые Commerce-модели как обязательную предметную схему клиентских проектов.
@@ -33,5 +33,5 @@ PrimaryKit распространяет исходный код, а не уст�
 ## Проверка изменения OpenAPI
 
 После создания двух версий schema.json используйте source-only
-`python scripts/contract_check.py before.json after.json --fail-on-breaking`.
+`uv run python scripts/contract_check.py before.json after.json --fail-on-breaking`.
 Скрипт выявляет удалённые endpoints, новые обязательные параметры и исчезнувшие успешные ответы; он **не заменяет** тесты object-level прав или ручное ревью схемы.

@@ -9,7 +9,7 @@ Production logs are JSON objects with timestamp, level, logger, request_id and o
 ```bash
 uv run python scripts/new_project.py ../backend --name backend --apps observability
 cd ../backend
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
 ```
 
 The module does not add database tables or migrations. Each generated client can add its own OpenTelemetry SDK or error-reporting integration later; no automatic dependency on upstream PrimaryKit.

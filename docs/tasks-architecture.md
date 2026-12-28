@@ -3,7 +3,7 @@
 **Язык:** Русский · [English](en/tasks-scheduler.md) · [Оглавление](README.md)
 
 
-`apps/tasks/` — самостоятельный модуль **без обязательных Redis/RabbitMQ/Celery**. Для отдельного брокера и масштабирования worker теперь доступен полностью опциональный [Celery + RabbitMQ](celery-rabbitmq.md), а [Redis Cache](redis-cache.md) не зависит ни от одной очереди. У него нет HTTP endpoints и привязки к Organizations/Orders/Payments. Модели и история миграций принадлежат **сгенерированному клиентскому проекту**.
+`apps/tasks/` — самостоятельный модуль **без обязательных Redis/RabbitMQ/Celery**. Для отдельного брокера и масштабирования worker теперь доступен полностью опциональный [Celery + RabbitMQ](celery-rabbitmq.md), а [Redis Cache](redis-cache.md) не зависит ни от одной очереди. У него нет HTTP endpoints и привязки к Organizations/Orders/Payments. Модуль объявляет `migration_policy="bundled"`: проверенная история миграций `apps/tasks/migrations/` хранится в каталоге и копируется в клиентский проект как есть. Её нельзя перегенерировать или удалять; изменения моделей Tasks в клиенте оформляются новыми клиентскими миграциями поверх неё ([контракт](bundled-migration-contract.md)).
 
 ## Когда выбирать
 
@@ -16,9 +16,10 @@ Django 6 уже включает `django.tasks` — **API описания за�
 ```bash
 uv run python scripts/new_project.py ../worker-api --name worker-api --apps tasks
 cd ../worker-api
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
 uv sync --locked
-uv run python manage.py makemigrations users tasks
+# Миграции tasks уже скопированы (bundled); создаются только client-owned:
+uv run python manage.py makemigrations users
 uv run python manage.py migrate
 ```
 
@@ -117,8 +118,11 @@ register_schedule(
 через `JobSchedule.is_enabled=False`; повторное включение приводит к
 одному запуску за пропущенный период.
 
-Сначала создайте и **закоммитьте в клиентском проекте** новую миграцию
-`tasks` (`makemigrations tasks`, затем `migrate`), затем запустите
+Таблицы планировщика входят в поставляемую bundled-историю `tasks`:
+в новом проекте достаточно `migrate`, **не выполняйте `makemigrations tasks`**.
+Клиенты, которые создали собственную миграцию `tasks` до появления
+bundled-истории, сначала проходят оценку из
+[контракта bundled-миграций](bundled-migration-contract.md). Затем запустите
 планировщик и уже существующие worker как отдельные процессы:
 
 ```bash

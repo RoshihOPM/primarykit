@@ -15,7 +15,7 @@
 
 ## CLI и TypeScript SDK
 
-В каталоге и каждом созданном backend доступен `python -m apps.core.cli` — общий интерфейс для генерации, просмотра/подключения модулей, диагностики и read-only обновлений. Для Vue/React можно сгенерировать типизированный HTTP-клиент из OpenAPI **конкретного проекта** через `sdk typescript`. Инструкции, границы безопасности и примеры: [CLI и TypeScript SDK](docs/cli-typescript-sdk.md).
+В каталоге и каждом созданном backend доступен `uv run python -m apps.core.cli` (запускайте через `uv run` или в активированном virtualenv: `add` и `sdk typescript` требуют Django) — общий интерфейс для генерации, просмотра/подключения модулей, диагностики и read-only обновлений. Для Vue/React можно сгенерировать типизированный HTTP-клиент из OpenAPI **конкретного проекта** через `sdk typescript`. Инструкции, границы безопасности и примеры: [CLI и TypeScript SDK](docs/cli-typescript-sdk.md).
 
 ## Быстрый старт
 
@@ -31,15 +31,26 @@ cp .env.example .env
 docker compose up -d db
 uv run python manage.py makemigrations users catalog inventory orders sales payments
 uv run python manage.py migrate
-python -m apps.core.doctor --strict
+uv run python -m apps.core.doctor --strict
+uv run python manage.py createsuperuser
 uv run python manage.py runserver
+```
+
+`createsuperuser` спросит email и пароль — так создаётся первая учётная запись, потому что **публичная регистрация по умолчанию выключена** (`POST /api/v1/auth/register/` отвечает 403, пока в `.env` не задано `ALLOW_PUBLIC_REGISTRATION=true`). Во втором терминале войдите и выполните авторизованный запрос:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/auth/login/ \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.test","password":"<ваш пароль>"}'
+# -> {"refresh":"...","access":"..."}
+curl http://127.0.0.1:8000/api/v1/users/me/ -H 'Authorization: Bearer <access-токен>'
 ```
 
 После запуска: [health/live](http://127.0.0.1:8000/health/live/) и Swagger [api/docs](http://127.0.0.1:8000/api/docs/) (при `DEBUG` в локальных настройках). Миграции нужно **сохранить в Git созданного проекта**. Для Windows PowerShell используйте `Copy-Item .env.example .env` вместо `cp`.
 
 Важно: в команде выше Catalog и Inventory работают в **standalone**-режиме (собственные товары/склады, без Organizations). Для организации/филиалов добавьте `organizations` при генерации проекта **до создания миграций**.
 
-Подробнее: **[Руководство по установке](docs/getting-started.md)**.
+Подробнее: **[Руководство по установке](docs/getting-started.md)** · [Частые проблемы](docs/troubleshooting.md).
 
 ## Документация
 
@@ -49,6 +60,7 @@ uv run python manage.py runserver
 | [Project Doctor](docs/doctor.md) | Offline диагностика локальных модулей и режима схемы |
 | [Архитектурные рецепты](docs/architecture-recipes.md) | Примеры для CRM, classifieds, B2B и минимального API |
 | [Старт и установка](docs/getting-started.md) | Установка, .env, Docker, uv, миграции, первый API |
+| [Частые проблемы](docs/troubleshooting.md) | 401/403, `No installed app with label`, `uv run`, занятый порт 5432, CI без миграций |
 | [CRM Starter](docs/crm-starter.md) | Независимые Kanban, Leads, Contacts, Deals, сборка через `--preset crm` |
 | [Каталог модулей](docs/modules.md) | Что даёт каждая папка, обязательные и необязательные зависимости |
 | [Как устроена репа](docs/repository-guide.md) | Архитектура, manifest, Django/DDD, переносимость |
@@ -118,6 +130,13 @@ uv run python manage.py runserver
 | audit | Неизменяемый журнал действий |
 | storage | Приватные файлы, локальный/S3 backend |
 | catalog | Категории, SKU, типизированные атрибуты |
+| listings | Объявления продавцов: черновики, модерация, публичный поиск; фотографии — опционально (`LISTINGS_MEDIA_ENABLED`) |
+| favorites | Приватные закладки объявлений и сохранённые поиски (требует listings) |
+| kanban | Приватные доски, колонки и карточки с перемещением и сортировкой |
+| leads | Приватные лиды с жизненным циклом и версиями |
+| contacts | Приватная адресная книга с версионируемыми правками |
+| deals | Приватные сделки, стадии и денежные снимки |
+| crm_pipeline | Опциональная атомарная проекция Deals → Kanban (требует deals и kanban) |
 | inventory | Склады, остатки, резервы, движение |
 | statistics | Автоматическое обнаружение метрик модулей |
 | orders | Снимки заказов, цены, отмена |
@@ -128,7 +147,7 @@ Core, Users и Notifications входят в базовый проект. Все
 
 ## CRM Starter
 
-Шаблон `--preset crm` включает четыре независимых модуля: `kanban`, `leads`, `contacts`, `deals`, а также явный адаптер `crm_pipeline` для атомарной проекции Deals → Kanban. Их API защищены JWT, данные ограничены владельцем, прямых FK и импортов между базовыми бизнес-модулями нет; привязки принадлежат только интеграционному адаптеру. [Документация CRM Starter](docs/crm-starter.md).
+Шаблон `--preset crm` выбирает двенадцать модулей: CRM-блоки `kanban`, `leads`, `contacts`, `deals` и адаптер `crm_pipeline` (атомарная проекция Deals → Kanban), **а также** `organizations`, `rbac`, `audit`, `storage`, `statistics`, `tasks` и `outbox`. Состав любого пресета показывает `uv run python scripts/new_project.py ../x --name x --preset crm --dry-run`. Только CRM-модули: `--apps kanban leads contacts deals crm_pipeline`. Kanban, Leads, Contacts и Deals независимы; их API защищены JWT, данные ограничены владельцем, прямых FK и импортов между базовыми бизнес-модулями нет; привязки принадлежат только интеграционному адаптеру. [Документация CRM Starter](docs/crm-starter.md).
 
 ## Два способа использования
 
@@ -141,9 +160,10 @@ uv run python scripts/new_project.py ../warehouse --name warehouse --apps invent
 **2. Скопировать дополнительный модуль в уже созданный PrimaryKit-проект:**
 
 ```bash
-python manage.py install_kit_module orders --source ../primarykit
-python manage.py makemigrations orders
-python manage.py migrate
+uv run python manage.py install_kit_module orders --source ../primarykit --dry-run
+uv run python manage.py install_kit_module orders --source ../primarykit
+uv run python manage.py makemigrations orders
+uv run python manage.py migrate
 ```
 
 Команда копирует нужные папки из доверенного исходника и не перезаписывает код. `INSTALLED_APPS` и URLs собираются автоматически из `manifest.py`. **В произвольном стороннем Django-проекте без базы PrimaryKit простое копирование не гарантируется.**
@@ -174,8 +194,8 @@ Python 3.13 · Django 6.1 · DRF · PostgreSQL 17 · uv · Docker Compose · pyt
 
 ## Разработка с AI-агентами
 
-В сгенерированном проекте запустите `python -m apps.core.agent_context --format markdown` и передайте результат агенту вместе с `AGENTS.md`. Контекст формируется офлайн на основе реально установленных модулей, без БД и сети. См. [AI workflow](docs/ai-assisted-development.md).
+В сгенерированном проекте запустите `uv run python -m apps.core.agent_context --format markdown` и передайте результат агенту вместе с `AGENTS.md`. Контекст формируется офлайн на основе реально установленных модулей, без БД и сети. См. [AI workflow](docs/ai-assisted-development.md).
 
 ## Объявления — отдельно от Catalog
 
-`--apps listings` добавляет черновики, модерацию, публикацию и публичное чтение объявлений. `--apps favorites` добавляет приватные закладки и сохранённые фильтры, автоматически копируя Listings. Это не SKU-каталог, модель автомобиля, фотографии или платное продвижение. [Listings](docs/listings.md) · [Избранное](docs/favorites.md).
+`--apps listings` добавляет черновики, модерацию, публикацию и публичное чтение объявлений. `--apps favorites` добавляет приватные закладки и сохранённые фильтры, автоматически копируя Listings. Опциональные фотографии объявлений доступны через выключенный по умолчанию приватный адаптер с явной модерацией (`LISTINGS_MEDIA_ENABLED`). Это не SKU-каталог; интеграции VIN/марка/модель и платное продвижение остаются на стороне клиента. [Listings](docs/listings.md) · [Избранное](docs/favorites.md).

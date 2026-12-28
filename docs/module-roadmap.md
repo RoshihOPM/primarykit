@@ -80,4 +80,4 @@ Each feature must define a bounded context, explicit optional dependencies, secu
 
 ### Classified listings v1
 
-Optional [Listings](listings.md) supports seller-owned drafts and moderator approval. Future separate modules: public photos with moderated media policy, favorites, geosearch, seller/dealer identities and credits, vehicle-specific validation. No implicit Catalog/Inventory coupling.
+Optional [Listings](listings.md) supports seller-owned drafts and moderator approval, plus opt-in listing photos through a disabled-by-default moderated media adapter (`LISTINGS_MEDIA_ENABLED`). [Favorites](favorites.md) (private bookmarks and saved searches) is implemented as the separate `favorites` module. Future separate modules: geosearch, seller/dealer identities and credits, vehicle-specific validation. No implicit Catalog/Inventory coupling.

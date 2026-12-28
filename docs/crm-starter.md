@@ -3,7 +3,7 @@
 ```bash
 uv run python scripts/new_project.py ../my-crm --name my-crm --preset crm
 cd ../my-crm
-uv run python manage.py makemigrations users audit storage organizations tasks kanban leads contacts deals crm_pipeline
+uv run python manage.py makemigrations users audit storage organizations kanban leads contacts deals crm_pipeline
 uv run python manage.py migrate
 ```
 

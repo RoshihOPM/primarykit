@@ -6,7 +6,7 @@
 
 The CLI is a **portable, standard-library-only Python module** copied into each generated Django backend. It delegates to existing reviewed generator, `doctor`, and installer/updater commands instead of implementing another module registry, migration engine or deployment system.
 
-Run it with `python -m apps.core.cli`, or `uv run python -m apps.core.cli` in an uv-managed environment. **This is not currently an installed global `primarykit` shell executable.**
+Run it with `uv run python -m apps.core.cli`, or `python -m apps.core.cli` inside the project's activated virtualenv (`add` and `sdk typescript` need the project's Django dependencies). **This is not currently an installed global `primarykit` shell executable.**
 
 ### Generate a project (from the source repository)
 
@@ -21,11 +21,11 @@ uv run python -m apps.core.cli new ../crm-api --preset crm --git-init
 
 ```bash
 cd ../crm-api
-python -m apps.core.cli modules list --json
-python -m apps.core.cli doctor --strict
-python -m apps.core.cli add listings --source ../primarykit --dry-run
-python -m apps.core.cli add listings --source ../primarykit
-python -m apps.core.cli upgrade --source ../primarykit --dry-run --json
+uv run python -m apps.core.cli modules list --json
+uv run python -m apps.core.cli doctor --strict
+uv run python -m apps.core.cli add listings --source ../primarykit --dry-run
+uv run python -m apps.core.cli add listings --source ../primarykit
+uv run python -m apps.core.cli upgrade --source ../primarykit --dry-run --json
 ```
 
 The client only needs the source checkout for the **explicit** operations `add` and `upgrade`; neither is a runtime dependency. `add` delegates to `manage.py install_kit_module` and therefore requires client Django dependencies, applies no migrations, and needs a trusted local source. `upgrade` is **always read-only** in this CLI; use reviewed existing updater commands separately for opt-in changes. Never pull unreviewed code or apply production migrations automatically. No shell interpolation is used.
@@ -44,8 +44,8 @@ cd ../frontend
 npm install openapi-fetch
 npm install -D openapi-typescript typescript
 cd ../crm-api
-python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api --dry-run
-python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api
+uv run python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api --dry-run
+uv run python -m apps.core.cli sdk typescript --frontend ../frontend --out src/api
 ```
 
 Alternatively, pass `--schema path/to/openapi.yaml` or a local JSON schema in the **backend** project; this bypasses Django schema export. Remote OpenAPI URLs are not supported. Dependencies are not installed or downloaded by the Python generator itself; the frontend owns them and their versions.

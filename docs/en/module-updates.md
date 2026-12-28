@@ -7,8 +7,8 @@ source-only tools; run them in PrimaryKit, pointing to the independent client.
 ## Read-only inspections
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client-api --json
-python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
 ```
 
 The default report classifies source, local and shared changes. The three-way
@@ -27,8 +27,8 @@ a clean source module checkout and verified immutable per-module ancestry.
 
 ```bash
 git -C ../client-api switch -c chore/primarykit-upgrade
-python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
-python scripts/module_upgrade.py --source . --project ../client-api --apply-three-way --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --three-way-plan --json
+uv run python scripts/module_upgrade.py --source . --project ../client-api --apply-three-way --json
 git -C ../client-api diff --check
 git -C ../client-api diff
 # Review source and API contracts, run client PostgreSQL tests, then commit and open a PR.
@@ -72,7 +72,7 @@ decision in `primarykit-origin.json`.
 3. Run the apply, naming the reviewed modules:
 
 ```bash
-python scripts/module_upgrade.py --source . --project ../client-api \
+uv run python scripts/module_upgrade.py --source . --project ../client-api \
   --apply-three-way --accept-reviewed tasks kanban \
   --merged-path kanban/services.py \
   --keep-client-migrations tasks --json
